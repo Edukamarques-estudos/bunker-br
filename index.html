@@ -692,27 +692,3 @@
   </script>
 </body>
 </html>
-Passos para ativar no seu Firebase
-Chaves do Projeto: No console do Firebase do projeto bunker-1155e, abra Configurações do Projeto (ícone de engrenagem), copie o apiKey e o appId do seu aplicativo Web e cole nas linhas 252 e 257 do código acima.
-
-Ativar Login: No menu lateral do Firebase, vá em Authentication > Sign-in method e ative a opção E-mail/senha.
-
-Regras do Banco de Dados: Em Realtime Database > Regras, configure para permitir leitura e escrita apenas para usuários autenticados no bunker:
-
-JSON
-
-
-{
-  "rules": {
-    ".read": "auth != null",
-    ".write": "auth != null"
-  }
-}
-O que já está incluso neste arquivo único (index.html)
-Visual bloco de notas sem negrito: Toda a tipografia força peso normal (font-weight: 400), com bordas finas e botão de alternância entre tema claro (branco) e escuro (preto) salvo no navegador.
-
-Diretório automático de membros: Assim que qualquer pessoa cria conta ou faz login, o nome aparece na tela inicial para conversa direta com um clique.
-
-Conversas com várias pessoas: O botão + nova conversa em grupo permite marcar vários membros e abrir uma sala compartilhada.
-
-Câmera integrada sem depender do Firebase Storage: O ícone de câmera ao lado do campo de texto aciona a câmera nativa do celular (capture="environment"), redimensiona e comprime a foto automaticamente via <canvas> para caber com rapidez direto no Realtime Database.
