@@ -330,16 +330,17 @@
 
   <script>
     // =========================================================================
-    // CONFIGURAÇÃO DO FIREBASE
-    // Cole sua apiKey e appId do console do Firebase abaixo caso necessário
+    // CONFIGURAÇÃO DO FIREBASE (JÁ PREENCHIDA)
     // =========================================================================
     const firebaseConfig = {
-      apiKey: "COLE_SUA_API_KEY_AQUI",
+      apiKey: "AIzaSyAacUHreBjFEInjjxojOcOW9-VT8Ys17m8",
       authDomain: "bunker-1155e.firebaseapp.com",
       databaseURL: "https://bunker-1155e-default-rtdb.firebaseio.com",
       projectId: "bunker-1155e",
-      storageBucket: "bunker-1155e.appspot.com",
-      appId: "COLE_SEU_APP_ID_AQUI"
+      storageBucket: "bunker-1155e.firebasestorage.app",
+      messagingSenderId: "209108379149",
+      appId: "1:209108379149:web:3c5ca41174d5db218f5744",
+      measurementId: "G-V43EQ7CXTJ"
     };
 
     firebase.initializeApp(firebaseConfig);
@@ -476,7 +477,6 @@
           if (uid === currentUser.uid) return;
           const member = allMembers[uid];
 
-          // Card na tela inicial
           const div = document.createElement("div");
           div.className = "list-item";
           div.innerHTML = `
@@ -489,7 +489,6 @@
           div.onclick = () => openDirectChat(uid, member.name);
           listEl.appendChild(div);
 
-          // Checkbox para criação de grupo
           const label = document.createElement("label");
           label.className = "member-check";
           label.innerHTML = `
@@ -663,7 +662,6 @@
           const ctx = canvas.getContext("2d");
           ctx.drawImage(img, 0, 0, width, height);
 
-          // Converte para JPEG leve para salvar direto no Realtime Database
           const compressedBase64 = canvas.toDataURL("image/jpeg", 0.65);
 
           db.ref("messages/" + activeChatId).push({
