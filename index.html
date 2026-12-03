@@ -3,7 +3,39 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+  <meta name="apple-mobile-web-app-title" content="bunker-br" />
+  <meta name="theme-color" content="#0d0d0d" />
   <title>bunker-br</title>
+  <script>
+    // Gera manifest e ícone dinamicamente em arquivo único para instalação como App (PWA)
+    (function() {
+      const svgIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="#0d0d0d"/><rect x="32" y="32" width="448" height="448" fill="none" stroke="#eeeeee" stroke-width="16"/><text x="256" y="280" font-family="sans-serif" font-size="110" fill="#eeeeee" text-anchor="middle">BR</text></svg>`;
+      const iconUrl = "data:image/svg+xml;base64," + btoa(svgIcon);
+
+      const linkIcon = document.createElement("link");
+      linkIcon.rel = "apple-touch-icon";
+      linkIcon.href = iconUrl;
+      document.head.appendChild(linkIcon);
+
+      const manifest = {
+        name: "bunker-br",
+        short_name: "bunker-br",
+        start_url: ".",
+        display: "standalone",
+        background_color: "#0d0d0d",
+        theme_color: "#0d0d0d",
+        icons: [{ src: iconUrl, sizes: "512x512", type: "image/svg+xml" }]
+      };
+      const manifestBlob = new Blob([JSON.stringify(manifest)], { type: "application/json" });
+      const linkManifest = document.createElement("link");
+      linkManifest.rel = "manifest";
+      linkManifest.href = URL.createObjectURL(manifestBlob);
+      document.head.appendChild(linkManifest);
+    })();
+  </script>
   <style>
     :root {
       --bg: #ffffff;
@@ -165,7 +197,7 @@
       flex: 1;
     }
 
-    /* MODAL / PAINEL DE CRIAR GRUPO */
+    /* PAINEL DE CRIAR GRUPO */
     #group-creator {
       display: none;
       padding: 12px 14px;
@@ -323,15 +355,12 @@
     </div>
   </div>
 
-  <!-- FIREBASE SDKs (COMPAT PARA ARQUIVO ÚNICO) -->
+  <!-- FIREBASE SDKs -->
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 
   <script>
-    // =========================================================================
-    // CONFIGURAÇÃO DO FIREBASE (JÁ PREENCHIDA)
-    // =========================================================================
     const firebaseConfig = {
       apiKey: "AIzaSyAacUHreBjFEInjjxojOcOW9-VT8Ys17m8",
       authDomain: "bunker-1155e.firebaseapp.com",
@@ -353,9 +382,7 @@
     let activeChatId = null;
     let messagesRef = null;
 
-    // =========================================================================
     // TEMA CLARO / ESCURO
-    // =========================================================================
     function applySavedTheme() {
       const saved = localStorage.getItem("bunker_theme") || "light";
       document.documentElement.setAttribute("data-theme", saved === "dark" ? "dark" : "light");
@@ -371,9 +398,7 @@
 
     applySavedTheme();
 
-    // =========================================================================
     // AUTENTICAÇÃO
-    // =========================================================================
     function setAuthStatus(msg) {
       document.getElementById("auth-status").textContent = msg;
     }
@@ -443,9 +468,7 @@
       }
     });
 
-    // =========================================================================
     // NAVEGAÇÃO ENTRE TELAS
-    // =========================================================================
     function showScreen(id) {
       document.querySelectorAll(".screen").forEach((s) => s.classList.remove("active"));
       document.getElementById(id).classList.add("active");
@@ -462,9 +485,7 @@
       showScreen("home-screen");
     }
 
-    // =========================================================================
     // LISTAGEM DE MEMBROS E GRUPOS
-    // =========================================================================
     function listenMembers() {
       db.ref("members").on("value", (snap) => {
         allMembers = snap.val() || {};
@@ -562,9 +583,7 @@
       });
     }
 
-    // =========================================================================
     // SALAS DE CONVERSA E MENSAGENS
-    // =========================================================================
     function openDirectChat(otherUid, otherName) {
       const pairId = [currentUser.uid, otherUid].sort().join("_");
       startChatRoom("dm_" + pairId, otherName);
@@ -633,9 +652,7 @@
       input.focus();
     }
 
-    // =========================================================================
     // CAPTURA E COMPRESSÃO DE FOTO VIA CÂMERA
-    // =========================================================================
     function handlePhotoCapture(event) {
       const file = event.target.files[0];
       if (!file || !activeChatId) return;
