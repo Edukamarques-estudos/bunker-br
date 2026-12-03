@@ -10,7 +10,6 @@
   <meta name="theme-color" content="#0d0d0d" />
   <title>bunker-br</title>
   <script>
-    // Gera manifest e ícone dinamicamente em arquivo único para instalação como App (PWA)
     (function() {
       const svgIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="#0d0d0d"/><rect x="32" y="32" width="448" height="448" fill="none" stroke="#eeeeee" stroke-width="16"/><text x="256" y="280" font-family="sans-serif" font-size="110" fill="#eeeeee" text-anchor="middle">BR</text></svg>`;
       const iconUrl = "data:image/svg+xml;base64," + btoa(svgIcon);
@@ -80,8 +79,8 @@
       background: transparent;
       color: var(--fg);
       border: 1px solid var(--border);
-      padding: 8px 12px;
-      font-size: 14px;
+      padding: 8px 10px;
+      font-size: 13px;
       outline: none;
       border-radius: 4px;
     }
@@ -98,15 +97,16 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 10px 14px;
+      padding: 10px 12px;
       border-bottom: 1px solid var(--border);
       flex-shrink: 0;
+      gap: 6px;
     }
 
     .header-left, .header-right {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
     }
 
     .screen {
@@ -132,6 +132,7 @@
 
     #auth-screen input {
       width: 100%;
+      font-size: 14px;
     }
 
     .auth-actions {
@@ -150,7 +151,7 @@
       min-height: 18px;
     }
 
-    /* TELA INICIAL (LISTA DE MEMBROS E GRUPOS) */
+    /* TELA INICIAL */
     .scroll-area {
       flex: 1;
       overflow-y: auto;
@@ -184,6 +185,13 @@
     .list-item-sub {
       font-size: 12px;
       color: var(--muted);
+    }
+
+    .badge-new {
+      border: 1px solid var(--fg);
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 12px;
     }
 
     .top-bar-actions {
@@ -274,6 +282,7 @@
 
     .chat-input-bar input[type="text"] {
       flex: 1;
+      font-size: 14px;
     }
 
     .icon-btn {
@@ -292,11 +301,12 @@
 
   <header>
     <div class="header-left">
-      <button id="btn-back" style="display:none;" onclick="goHome()">← voltar</button>
+      <button id="btn-back" style="display:none;" onclick="goHome()">←</button>
       <span id="header-title">bunker-br</span>
     </div>
     <div class="header-right">
-      <button id="btn-theme" onclick="toggleTheme()">tema: claro</button>
+      <button id="btn-notif" onclick="requestNotifPermission()">avisos: off</button>
+      <button id="btn-theme" onclick="toggleTheme()">claro</button>
       <button id="btn-logout" style="display:none;" onclick="logoutUser()">sair</button>
     </div>
   </header>
@@ -379,14 +389,73 @@
     let currentUser = null;
     let currentUserName = "";
     let allMembers = {};
+    let allGroups = {};
     let activeChatId = null;
     let messagesRef = null;
+    let unreadCounts = {};
+    let appStartTime = Date.now();
+    let globalAlertsListener = null;
 
+    // =========================================================================
+    // NOTIFICAÇÕES NO CELULAR
+    // =========================================================================
+    function updateNotifButton() {
+      const btn = document.getElementById("btn-notif");
+      if (!("Notification" in window)) {
+        btn.style.display = "none";
+        return;
+      }
+      if (Notification.permission === "granted") {
+        btn.textContent = "avisos: on";
+      } else if (Notification.permission === "denied") {
+        btn.textContent = "avisos: bloq";
+      } else {
+        btn.textContent = "avisos: off";
+      }
+    }
+
+    function requestNotifPermission() {
+      if (!("Notification" in window)) {
+        alert("este navegador não suporta notificações.");
+        return;
+      }
+      Notification.requestPermission().then(() => {
+        updateNotifButton();
+        if (Notification.permission === "granted") {
+          new Notification("bunker-br", {
+            body: "notificações ativadas neste aparelho."
+          });
+        }
+      });
+    }
+
+    function triggerPhoneNotification(title, bodyText) {
+      if (!("Notification" in window)) return;
+      if (Notification.permission !== "granted") return;
+
+      try {
+        const notif = new Notification(title, {
+          body: bodyText,
+          tag: "bunker-msg"
+        });
+        notif.onclick = function() {
+          window.focus();
+          notif.close();
+        };
+      } catch (e) {
+        console.log("notificação não exibida:", e);
+      }
+    }
+
+    updateNotifButton();
+
+    // =========================================================================
     // TEMA CLARO / ESCURO
+    // =========================================================================
     function applySavedTheme() {
       const saved = localStorage.getItem("bunker_theme") || "light";
       document.documentElement.setAttribute("data-theme", saved === "dark" ? "dark" : "light");
-      document.getElementById("btn-theme").textContent = saved === "dark" ? "tema: escuro" : "tema: claro";
+      document.getElementById("btn-theme").textContent = saved === "dark" ? "escuro" : "claro";
     }
 
     function toggleTheme() {
@@ -398,7 +467,9 @@
 
     applySavedTheme();
 
+    // =========================================================================
     // AUTENTICAÇÃO
+    // =========================================================================
     function setAuthStatus(msg) {
       document.getElementById("auth-status").textContent = msg;
     }
@@ -435,12 +506,14 @@
 
     function logoutUser() {
       if (messagesRef) messagesRef.off();
+      if (globalAlertsListener) globalAlertsListener.off();
       auth.signOut();
     }
 
     auth.onAuthStateChanged((user) => {
       if (user) {
         currentUser = user;
+        appStartTime = Date.now();
         db.ref("members/" + user.uid).once("value").then((snap) => {
           const data = snap.val();
           if (data && data.name) {
@@ -457,6 +530,7 @@
           goHome();
           listenMembers();
           listenGroups();
+          listenIncomingAlerts();
         });
       } else {
         currentUser = null;
@@ -468,7 +542,39 @@
       }
     });
 
+    // =========================================================================
+    // ESCUTA DE NOVAS MENSAGENS PARA NOTIFICAÇÃO
+    // =========================================================================
+    function listenIncomingAlerts() {
+      if (globalAlertsListener) globalAlertsListener.off();
+
+      globalAlertsListener = db.ref("alerts/" + currentUser.uid);
+      globalAlertsListener.on("child_added", (snap) => {
+        const alertData = snap.val();
+        if (!alertData || alertData.timestamp < appStartTime) {
+          snap.ref.remove();
+          return;
+        }
+
+        const chatId = alertData.chatId;
+        const isCurrentOpenChat = (activeChatId === chatId && document.visibilityState === "visible");
+
+        if (!isCurrentOpenChat) {
+          unreadCounts[chatId] = (unreadCounts[chatId] || 0) + 1;
+          renderMembersList();
+          renderGroupsList();
+
+          const preview = alertData.isImage ? "enviou uma foto" : alertData.text;
+          triggerPhoneNotification("bunker-br • " + alertData.senderName, preview);
+        }
+
+        snap.ref.remove();
+      });
+    }
+
+    // =========================================================================
     // NAVEGAÇÃO ENTRE TELAS
+    // =========================================================================
     function showScreen(id) {
       document.querySelectorAll(".screen").forEach((s) => s.classList.remove("active"));
       document.getElementById(id).classList.add("active");
@@ -481,48 +587,58 @@
       }
       activeChatId = null;
       document.getElementById("btn-back").style.display = "none";
-      document.getElementById("header-title").textContent = "bunker-br (" + currentUserName + ")";
+      document.getElementById("header-title").textContent = "bunker-br";
+      renderMembersList();
+      renderGroupsList();
       showScreen("home-screen");
     }
 
+    // =========================================================================
     // LISTAGEM DE MEMBROS E GRUPOS
+    // =========================================================================
     function listenMembers() {
       db.ref("members").on("value", (snap) => {
         allMembers = snap.val() || {};
-        const listEl = document.getElementById("members-list");
-        const checkEl = document.getElementById("group-members-list");
-        listEl.innerHTML = "";
-        checkEl.innerHTML = "";
-
-        Object.keys(allMembers).forEach((uid) => {
-          if (uid === currentUser.uid) return;
-          const member = allMembers[uid];
-
-          const div = document.createElement("div");
-          div.className = "list-item";
-          div.innerHTML = `
-            <div>
-              <div>${escapeHtml(member.name)}</div>
-              <div class="list-item-sub">${escapeHtml(member.email)}</div>
-            </div>
-            <div class="list-item-sub">abrir →</div>
-          `;
-          div.onclick = () => openDirectChat(uid, member.name);
-          listEl.appendChild(div);
-
-          const label = document.createElement("label");
-          label.className = "member-check";
-          label.innerHTML = `
-            <input type="checkbox" value="${uid}" class="group-member-cb" />
-            <span>${escapeHtml(member.name)}</span>
-          `;
-          checkEl.appendChild(label);
-        });
-
-        if (listEl.innerHTML === "") {
-          listEl.innerHTML = `<div class="list-item-sub">nenhum outro membro entrou no bunker ainda.</div>`;
-        }
+        renderMembersList();
       });
+    }
+
+    function renderMembersList() {
+      const listEl = document.getElementById("members-list");
+      const checkEl = document.getElementById("group-members-list");
+      listEl.innerHTML = "";
+      checkEl.innerHTML = "";
+
+      Object.keys(allMembers).forEach((uid) => {
+        if (uid === currentUser.uid) return;
+        const member = allMembers[uid];
+        const chatId = "dm_" + [currentUser.uid, uid].sort().join("_");
+        const count = unreadCounts[chatId] || 0;
+
+        const div = document.createElement("div");
+        div.className = "list-item";
+        div.innerHTML = `
+          <div>
+            <div>${escapeHtml(member.name)}</div>
+            <div class="list-item-sub">${escapeHtml(member.email)}</div>
+          </div>
+          ${count > 0 ? `<span class="badge-new">${count} nova(s)</span>` : `<div class="list-item-sub">abrir →</div>`}
+        `;
+        div.onclick = () => openDirectChat(uid, member.name);
+        listEl.appendChild(div);
+
+        const label = document.createElement("label");
+        label.className = "member-check";
+        label.innerHTML = `
+          <input type="checkbox" value="${uid}" class="group-member-cb" />
+          <span>${escapeHtml(member.name)}</span>
+        `;
+        checkEl.appendChild(label);
+      });
+
+      if (listEl.innerHTML === "") {
+        listEl.innerHTML = `<div class="list-item-sub">nenhum outro membro entrou no bunker ainda.</div>`;
+      }
     }
 
     function toggleGroupCreator() {
@@ -555,47 +671,64 @@
 
     function listenGroups() {
       db.ref("groups").on("value", (snap) => {
-        const groups = snap.val() || {};
-        const listEl = document.getElementById("groups-list");
-        listEl.innerHTML = "";
-
-        Object.keys(groups).forEach((gid) => {
-          const g = groups[gid];
-          if (!g.participants || !g.participants[currentUser.uid]) return;
-
-          const count = Object.keys(g.participants).length;
-          const div = document.createElement("div");
-          div.className = "list-item";
-          div.innerHTML = `
-            <div>
-              <div>${escapeHtml(g.title)}</div>
-              <div class="list-item-sub">${count} participantes</div>
-            </div>
-            <div class="list-item-sub">abrir →</div>
-          `;
-          div.onclick = () => openGroupChat(gid, g.title);
-          listEl.appendChild(div);
-        });
-
-        if (listEl.innerHTML === "") {
-          listEl.innerHTML = `<div class="list-item-sub">nenhum grupo ativo.</div>`;
-        }
+        allGroups = snap.val() || {};
+        renderGroupsList();
       });
     }
 
-    // SALAS DE CONVERSA E MENSAGENS
+    function renderGroupsList() {
+      const listEl = document.getElementById("groups-list");
+      listEl.innerHTML = "";
+
+      Object.keys(allGroups).forEach((gid) => {
+        const g = allGroups[gid];
+        if (!g.participants || !g.participants[currentUser.uid]) return;
+
+        const chatId = "grp_" + gid;
+        const unread = unreadCounts[chatId] || 0;
+        const count = Object.keys(g.participants).length;
+
+        const div = document.createElement("div");
+        div.className = "list-item";
+        div.innerHTML = `
+          <div>
+            <div>${escapeHtml(g.title)}</div>
+            <div class="list-item-sub">${count} participantes</div>
+          </div>
+          ${unread > 0 ? `<span class="badge-new">${unread} nova(s)</span>` : `<div class="list-item-sub">abrir →</div>`}
+        `;
+        div.onclick = () => openGroupChat(gid, g.title);
+        listEl.appendChild(div);
+      });
+
+      if (listEl.innerHTML === "") {
+        listEl.innerHTML = `<div class="list-item-sub">nenhum grupo ativo.</div>`;
+      }
+    }
+
+    // =========================================================================
+    // SALAS DE CONVERSA E ENVIO DE ALERTAS
+    // =========================================================================
     function openDirectChat(otherUid, otherName) {
       const pairId = [currentUser.uid, otherUid].sort().join("_");
-      startChatRoom("dm_" + pairId, otherName);
+      startChatRoom("dm_" + pairId, otherName, [otherUid]);
     }
 
     function openGroupChat(groupId, groupTitle) {
-      startChatRoom("grp_" + groupId, groupTitle);
+      const g = allGroups[groupId];
+      const recipients = g && g.participants
+        ? Object.keys(g.participants).filter((uid) => uid !== currentUser.uid)
+        : [];
+      startChatRoom("grp_" + groupId, groupTitle, recipients);
     }
 
-    function startChatRoom(chatId, title) {
+    let currentRecipients = [];
+
+    function startChatRoom(chatId, title, recipients) {
       if (messagesRef) messagesRef.off();
       activeChatId = chatId;
+      currentRecipients = recipients;
+      unreadCounts[chatId] = 0;
 
       document.getElementById("header-title").textContent = title;
       document.getElementById("btn-back").style.display = "inline-block";
@@ -608,6 +741,19 @@
       messagesRef.limitToLast(100).on("child_added", (snap) => {
         const msg = snap.val();
         renderMessage(msg);
+      });
+    }
+
+    function notifyRecipients(textPreview, isImage) {
+      const now = Date.now();
+      currentRecipients.forEach((uid) => {
+        db.ref("alerts/" + uid).push({
+          chatId: activeChatId,
+          senderName: currentUserName,
+          text: textPreview || "",
+          isImage: !!isImage,
+          timestamp: now
+        });
       });
     }
 
@@ -648,11 +794,15 @@
         timestamp: Date.now()
       });
 
+      notifyRecipients(text, false);
+
       input.value = "";
       input.focus();
     }
 
+    // =========================================================================
     // CAPTURA E COMPRESSÃO DE FOTO VIA CÂMERA
+    // =========================================================================
     function handlePhotoCapture(event) {
       const file = event.target.files[0];
       if (!file || !activeChatId) return;
@@ -687,6 +837,8 @@
             image: compressedBase64,
             timestamp: Date.now()
           });
+
+          notifyRecipients("", true);
         };
         img.src = e.target.result;
       };
