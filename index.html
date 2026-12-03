@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>bunker-br</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --fg: #111111;
+      --muted: #666666;
+      --border: #d0d0d0;
+      --card: #f7f7f7;
+      --msg-me: #e9e9e9;
+      --msg-other: #f4f4f4;
+    }
+
+    [data-theme="dark"] {
+      --bg: #0d0d0d;
+      --fg: #eeeeee;
+      --muted: #888888;
+      --border: #2c2c2c;
+      --card: #161616;
+      --msg-me: #222222;
+      --msg-other: #171717;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-weight: 400 !important;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    body {
+      background-color: var(--bg);
+      color: var(--fg);
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      font-size: 15px;
+      line-height: 1.4;
+    }
+
+    button, input {
+      background: transparent;
+      color: var(--fg);
+      border: 1px solid var(--border);
+      padding: 8px 12px;
+      font-size: 14px;
+      outline: none;
+      border-radius: 4px;
+    }
+
+    button {
+      cursor: pointer;
+    }
+
+    button:active {
+      opacity: 0.7;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .header-left, .header-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .screen {
+      flex: 1;
+      display: none;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .screen.active {
+      display: flex;
+    }
+
+    /* TELA DE LOGIN */
+    #auth-screen {
+      justify-content: center;
+      padding: 24px;
+      max-width: 380px;
+      width: 100%;
+      margin: 0 auto;
+      gap: 12px;
+    }
+
+    #auth-screen input {
+      width: 100%;
+    }
+
+    .auth-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 4px;
+    }
+
+    .auth-actions button {
+      flex: 1;
+    }
+
+    .status-text {
+      font-size: 13px;
+      color: var(--muted);
+      min-height: 18px;
+    }
+
+    /* TELA INICIAL (LISTA DE MEMBROS E GRUPOS) */
+    .scroll-area {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 14px;
+    }
+
+    .section-label {
+      font-size: 12px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin: 12px 0 6px 0;
+    }
+
+    .section-label:first-child {
+      margin-top: 0;
+    }
+
+    .list-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      margin-bottom: 8px;
+      cursor: pointer;
+      background-color: var(--card);
+    }
+
+    .list-item-sub {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .top-bar-actions {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      gap: 8px;
+    }
+
+    .top-bar-actions button {
+      flex: 1;
+    }
+
+    /* MODAL / PAINEL DE CRIAR GRUPO */
+    #group-creator {
+      display: none;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      background-color: var(--card);
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    #group-creator.open {
+      display: flex;
+    }
+
+    .member-check {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 0;
+      font-size: 14px;
+    }
+
+    /* TELA DE CHAT */
+    #messages-container {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .msg-box {
+      max-width: 82%;
+      padding: 8px 12px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      word-wrap: break-word;
+    }
+
+    .msg-me {
+      align-self: flex-end;
+      background-color: var(--msg-me);
+    }
+
+    .msg-other {
+      align-self: flex-start;
+      background-color: var(--msg-other);
+    }
+
+    .msg-meta {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    .msg-img {
+      max-width: 100%;
+      max-height: 260px;
+      border-radius: 4px;
+      margin-top: 4px;
+      display: block;
+      border: 1px solid var(--border);
+    }
+
+    .chat-input-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 10px 14px;
+      border-top: 1px solid var(--border);
+      background-color: var(--bg);
+      flex-shrink: 0;
+    }
+
+    .chat-input-bar input[type="text"] {
+      flex: 1;
+    }
+
+    .icon-btn {
+      padding: 8px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #camera-input {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="header-left">
+      <button id="btn-back" style="display:none;" onclick="goHome()">← voltar</button>
+      <span id="header-title">bunker-br</span>
+    </div>
+    <div class="header-right">
+      <button id="btn-theme" onclick="toggleTheme()">tema: claro</button>
+      <button id="btn-logout" style="display:none;" onclick="logoutUser()">sair</button>
+    </div>
+  </header>
+
+  <!-- TELA 1: LOGIN / CADASTRO -->
+  <div id="auth-screen" class="screen active">
+    <div style="font-size:18px; margin-bottom:4px;">acesso ao bunker</div>
+    <input type="text" id="input-name" placeholder="seu nome (apenas para novo cadastro)" />
+    <input type="email" id="input-email" placeholder="seu e-mail" />
+    <input type="password" id="input-pass" placeholder="sua senha (mínimo 6 caracteres)" />
+    <div class="auth-actions">
+      <button onclick="loginUser()">entrar</button>
+      <button onclick="registerUser()">criar conta</button>
+    </div>
+    <div id="auth-status" class="status-text"></div>
+  </div>
+
+  <!-- TELA 2: INÍCIO (MEMBROS E CONVERSAS EM GRUPO) -->
+  <div id="home-screen" class="screen">
+    <div class="top-bar-actions">
+      <button onclick="toggleGroupCreator()">+ nova conversa em grupo</button>
+    </div>
+
+    <div id="group-creator">
+      <input type="text" id="group-name-input" placeholder="nome do grupo (ex: família, equipe)" />
+      <div style="font-size:12px; color:var(--muted);">selecione os membros:</div>
+      <div id="group-members-list" style="max-height:140px; overflow-y:auto;"></div>
+      <div style="display:flex; gap:8px;">
+        <button style="flex:1;" onclick="createGroupChat()">criar grupo</button>
+        <button onclick="toggleGroupCreator()">cancelar</button>
+      </div>
+    </div>
+
+    <div class="scroll-area">
+      <div class="section-label">conversas em grupo</div>
+      <div id="groups-list"></div>
+
+      <div class="section-label">membros no bunker</div>
+      <div id="members-list"></div>
+    </div>
+  </div>
+
+  <!-- TELA 3: CONVERSA (PRIVADA OU GRUPO) -->
+  <div id="chat-screen" class="screen">
+    <div id="messages-container"></div>
+    <div class="chat-input-bar">
+      <input type="file" id="camera-input" accept="image/*" capture="environment" onchange="handlePhotoCapture(event)" />
+      <button class="icon-btn" title="tirar foto" onclick="document.getElementById('camera-input').click()">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+          <circle cx="12" cy="13" r="4"></circle>
+        </svg>
+      </button>
+      <input type="text" id="msg-input" placeholder="escreva uma mensagem..." onkeydown="if(event.key==='Enter') sendTextMessage()" />
+      <button onclick="sendTextMessage()">enviar</button>
+    </div>
+  </div>
+
+  <!-- FIREBASE SDKs (COMPAT PARA ARQUIVO ÚNICO) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+
+  <script>
+    // =========================================================================
+    // CONFIGURAÇÃO DO FIREBASE
+    // Cole sua apiKey e appId do console do Firebase abaixo caso necessário
+    // =========================================================================
+    const firebaseConfig = {
+      apiKey: "COLE_SUA_API_KEY_AQUI",
+      authDomain: "bunker-1155e.firebaseapp.com",
+      databaseURL: "https://bunker-1155e-default-rtdb.firebaseio.com",
+      projectId: "bunker-1155e",
+      storageBucket: "bunker-1155e.appspot.com",
+      appId: "COLE_SEU_APP_ID_AQUI"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const auth = firebase.auth();
+    const db = firebase.database();
+
+    let currentUser = null;
+    let currentUserName = "";
+    let allMembers = {};
+    let activeChatId = null;
+    let messagesRef = null;
+
+    // =========================================================================
+    // TEMA CLARO / ESCURO
+    // =========================================================================
+    function applySavedTheme() {
+      const saved = localStorage.getItem("bunker_theme") || "light";
+      document.documentElement.setAttribute("data-theme", saved === "dark" ? "dark" : "light");
+      document.getElementById("btn-theme").textContent = saved === "dark" ? "tema: escuro" : "tema: claro";
+    }
+
+    function toggleTheme() {
+      const current = document.documentElement.getAttribute("data-theme");
+      const next = current === "dark" ? "light" : "dark";
+      localStorage.setItem("bunker_theme", next);
+      applySavedTheme();
+    }
+
+    applySavedTheme();
+
+    // =========================================================================
+    // AUTENTICAÇÃO
+    // =========================================================================
+    function setAuthStatus(msg) {
+      document.getElementById("auth-status").textContent = msg;
+    }
+
+    function registerUser() {
+      const name = document.getElementById("input-name").value.trim();
+      const email = document.getElementById("input-email").value.trim();
+      const pass = document.getElementById("input-pass").value;
+
+      if (!name) return setAuthStatus("informe seu nome para criar a conta.");
+      if (!email || !pass) return setAuthStatus("preencha e-mail e senha.");
+
+      setAuthStatus("criando acesso...");
+      auth.createUserWithEmailAndPassword(email, pass)
+        .then((cred) => {
+          return db.ref("members/" + cred.user.uid).set({
+            name: name,
+            email: email,
+            joinedAt: Date.now()
+          });
+        })
+        .catch((err) => setAuthStatus("erro: " + err.message));
+    }
+
+    function loginUser() {
+      const email = document.getElementById("input-email").value.trim();
+      const pass = document.getElementById("input-pass").value;
+
+      if (!email || !pass) return setAuthStatus("preencha e-mail e senha.");
+      setAuthStatus("entrando...");
+      auth.signInWithEmailAndPassword(email, pass)
+        .catch((err) => setAuthStatus("erro: " + err.message));
+    }
+
+    function logoutUser() {
+      if (messagesRef) messagesRef.off();
+      auth.signOut();
+    }
+
+    auth.onAuthStateChanged((user) => {
+      if (user) {
+        currentUser = user;
+        db.ref("members/" + user.uid).once("value").then((snap) => {
+          const data = snap.val();
+          if (data && data.name) {
+            currentUserName = data.name;
+          } else {
+            currentUserName = user.email.split("@")[0];
+            db.ref("members/" + user.uid).set({
+              name: currentUserName,
+              email: user.email,
+              joinedAt: Date.now()
+            });
+          }
+          document.getElementById("btn-logout").style.display = "inline-block";
+          goHome();
+          listenMembers();
+          listenGroups();
+        });
+      } else {
+        currentUser = null;
+        document.getElementById("btn-logout").style.display = "none";
+        document.getElementById("btn-back").style.display = "none";
+        document.getElementById("header-title").textContent = "bunker-br";
+        showScreen("auth-screen");
+        setAuthStatus("");
+      }
+    });
+
+    // =========================================================================
+    // NAVEGAÇÃO ENTRE TELAS
+    // =========================================================================
+    function showScreen(id) {
+      document.querySelectorAll(".screen").forEach((s) => s.classList.remove("active"));
+      document.getElementById(id).classList.add("active");
+    }
+
+    function goHome() {
+      if (messagesRef) {
+        messagesRef.off();
+        messagesRef = null;
+      }
+      activeChatId = null;
+      document.getElementById("btn-back").style.display = "none";
+      document.getElementById("header-title").textContent = "bunker-br (" + currentUserName + ")";
+      showScreen("home-screen");
+    }
+
+    // =========================================================================
+    // LISTAGEM DE MEMBROS E GRUPOS
+    // =========================================================================
+    function listenMembers() {
+      db.ref("members").on("value", (snap) => {
+        allMembers = snap.val() || {};
+        const listEl = document.getElementById("members-list");
+        const checkEl = document.getElementById("group-members-list");
+        listEl.innerHTML = "";
+        checkEl.innerHTML = "";
+
+        Object.keys(allMembers).forEach((uid) => {
+          if (uid === currentUser.uid) return;
+          const member = allMembers[uid];
+
+          // Card na tela inicial
+          const div = document.createElement("div");
+          div.className = "list-item";
+          div.innerHTML = `
+            <div>
+              <div>${escapeHtml(member.name)}</div>
+              <div class="list-item-sub">${escapeHtml(member.email)}</div>
+            </div>
+            <div class="list-item-sub">abrir →</div>
+          `;
+          div.onclick = () => openDirectChat(uid, member.name);
+          listEl.appendChild(div);
+
+          // Checkbox para criação de grupo
+          const label = document.createElement("label");
+          label.className = "member-check";
+          label.innerHTML = `
+            <input type="checkbox" value="${uid}" class="group-member-cb" />
+            <span>${escapeHtml(member.name)}</span>
+          `;
+          checkEl.appendChild(label);
+        });
+
+        if (listEl.innerHTML === "") {
+          listEl.innerHTML = `<div class="list-item-sub">nenhum outro membro entrou no bunker ainda.</div>`;
+        }
+      });
+    }
+
+    function toggleGroupCreator() {
+      const box = document.getElementById("group-creator");
+      box.classList.toggle("open");
+    }
+
+    function createGroupChat() {
+      const title = document.getElementById("group-name-input").value.trim();
+      const checked = Array.from(document.querySelectorAll(".group-member-cb:checked")).map((cb) => cb.value);
+
+      if (!title) return alert("digite um nome para o grupo.");
+      if (checked.length === 0) return alert("selecione pelo menos um membro.");
+
+      const participants = {};
+      participants[currentUser.uid] = true;
+      checked.forEach((uid) => { participants[uid] = true; });
+
+      const newGroupRef = db.ref("groups").push();
+      newGroupRef.set({
+        title: title,
+        participants: participants,
+        createdAt: Date.now()
+      }).then(() => {
+        document.getElementById("group-name-input").value = "";
+        document.querySelectorAll(".group-member-cb").forEach((cb) => cb.checked = false);
+        toggleGroupCreator();
+      });
+    }
+
+    function listenGroups() {
+      db.ref("groups").on("value", (snap) => {
+        const groups = snap.val() || {};
+        const listEl = document.getElementById("groups-list");
+        listEl.innerHTML = "";
+
+        Object.keys(groups).forEach((gid) => {
+          const g = groups[gid];
+          if (!g.participants || !g.participants[currentUser.uid]) return;
+
+          const count = Object.keys(g.participants).length;
+          const div = document.createElement("div");
+          div.className = "list-item";
+          div.innerHTML = `
+            <div>
+              <div>${escapeHtml(g.title)}</div>
+              <div class="list-item-sub">${count} participantes</div>
+            </div>
+            <div class="list-item-sub">abrir →</div>
+          `;
+          div.onclick = () => openGroupChat(gid, g.title);
+          listEl.appendChild(div);
+        });
+
+        if (listEl.innerHTML === "") {
+          listEl.innerHTML = `<div class="list-item-sub">nenhum grupo ativo.</div>`;
+        }
+      });
+    }
+
+    // =========================================================================
+    // SALAS DE CONVERSA E MENSAGENS
+    // =========================================================================
+    function openDirectChat(otherUid, otherName) {
+      const pairId = [currentUser.uid, otherUid].sort().join("_");
+      startChatRoom("dm_" + pairId, otherName);
+    }
+
+    function openGroupChat(groupId, groupTitle) {
+      startChatRoom("grp_" + groupId, groupTitle);
+    }
+
+    function startChatRoom(chatId, title) {
+      if (messagesRef) messagesRef.off();
+      activeChatId = chatId;
+
+      document.getElementById("header-title").textContent = title;
+      document.getElementById("btn-back").style.display = "inline-block";
+      showScreen("chat-screen");
+
+      const container = document.getElementById("messages-container");
+      container.innerHTML = "";
+
+      messagesRef = db.ref("messages/" + chatId);
+      messagesRef.limitToLast(100).on("child_added", (snap) => {
+        const msg = snap.val();
+        renderMessage(msg);
+      });
+    }
+
+    function renderMessage(msg) {
+      const container = document.getElementById("messages-container");
+      const isMe = msg.senderId === currentUser.uid;
+
+      const box = document.createElement("div");
+      box.className = "msg-box " + (isMe ? "msg-me" : "msg-other");
+
+      const timeStr = new Date(msg.timestamp).toLocaleTimeString("pt-BR", {
+        hour: "2-digit",
+        minute: "2-digit"
+      });
+
+      let contentHtml = `<div class="msg-meta">${escapeHtml(msg.senderName)} • ${timeStr}</div>`;
+      if (msg.text) {
+        contentHtml += `<div>${escapeHtml(msg.text)}</div>`;
+      }
+      if (msg.image) {
+        contentHtml += `<img class="msg-img" src="${msg.image}" alt="foto enviada" />`;
+      }
+
+      box.innerHTML = contentHtml;
+      container.appendChild(box);
+      container.scrollTop = container.scrollHeight;
+    }
+
+    function sendTextMessage() {
+      const input = document.getElementById("msg-input");
+      const text = input.value.trim();
+      if (!text || !activeChatId) return;
+
+      db.ref("messages/" + activeChatId).push({
+        senderId: currentUser.uid,
+        senderName: currentUserName,
+        text: text,
+        timestamp: Date.now()
+      });
+
+      input.value = "";
+      input.focus();
+    }
+
+    // =========================================================================
+    // CAPTURA E COMPRESSÃO DE FOTO VIA CÂMERA
+    // =========================================================================
+    function handlePhotoCapture(event) {
+      const file = event.target.files[0];
+      if (!file || !activeChatId) return;
+
+      const reader = new FileReader();
+      reader.onload = function (e) {
+        const img = new Image();
+        img.onload = function () {
+          const canvas = document.createElement("canvas");
+          const maxDim = 900;
+          let width = img.width;
+          let height = img.height;
+
+          if (width > height && width > maxDim) {
+            height *= maxDim / width;
+            width = maxDim;
+          } else if (height > maxDim) {
+            width *= maxDim / height;
+            height = maxDim;
+          }
+
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, width, height);
+
+          // Converte para JPEG leve para salvar direto no Realtime Database
+          const compressedBase64 = canvas.toDataURL("image/jpeg", 0.65);
+
+          db.ref("messages/" + activeChatId).push({
+            senderId: currentUser.uid,
+            senderName: currentUserName,
+            image: compressedBase64,
+            timestamp: Date.now()
+          });
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+      event.target.value = "";
+    }
+
+    function escapeHtml(str) {
+      if (!str) return "";
+      return str.replace(/[&<>"']/g, (m) => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+      }[m]));
+    }
+  </script>
+</body>
+</html>
+Passos para ativar no seu Firebase
+Chaves do Projeto: No console do Firebase do projeto bunker-1155e, abra Configurações do Projeto (ícone de engrenagem), copie o apiKey e o appId do seu aplicativo Web e cole nas linhas 252 e 257 do código acima.
+
+Ativar Login: No menu lateral do Firebase, vá em Authentication > Sign-in method e ative a opção E-mail/senha.
+
+Regras do Banco de Dados: Em Realtime Database > Regras, configure para permitir leitura e escrita apenas para usuários autenticados no bunker:
+
+JSON
+
+
+{
+  "rules": {
+    ".read": "auth != null",
+    ".write": "auth != null"
+  }
+}
+O que já está incluso neste arquivo único (index.html)
+Visual bloco de notas sem negrito: Toda a tipografia força peso normal (font-weight: 400), com bordas finas e botão de alternância entre tema claro (branco) e escuro (preto) salvo no navegador.
+
+Diretório automático de membros: Assim que qualquer pessoa cria conta ou faz login, o nome aparece na tela inicial para conversa direta com um clique.
+
+Conversas com várias pessoas: O botão + nova conversa em grupo permite marcar vários membros e abrir uma sala compartilhada.
+
+Câmera integrada sem depender do Firebase Storage: O ícone de câmera ao lado do campo de texto aciona a câmera nativa do celular (capture="environment"), redimensiona e comprime a foto automaticamente via <canvas> para caber com rapidez direto no Realtime Database.
