@@ -8,33 +8,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black" />
   <meta name="apple-mobile-web-app-title" content="bunker-br" />
   <meta name="theme-color" content="#0d0d0d" />
+  <link rel="manifest" href="./manifest.json" />
   <title>bunker-br</title>
-  <script>
-    (function() {
-      const svgIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="#0d0d0d"/><rect x="32" y="32" width="448" height="448" fill="none" stroke="#eeeeee" stroke-width="16"/><text x="256" y="280" font-family="sans-serif" font-size="110" fill="#eeeeee" text-anchor="middle">BR</text></svg>`;
-      const iconUrl = "data:image/svg+xml;base64," + btoa(svgIcon);
-
-      const linkIcon = document.createElement("link");
-      linkIcon.rel = "apple-touch-icon";
-      linkIcon.href = iconUrl;
-      document.head.appendChild(linkIcon);
-
-      const manifest = {
-        name: "bunker-br",
-        short_name: "bunker-br",
-        start_url: ".",
-        display: "standalone",
-        background_color: "#0d0d0d",
-        theme_color: "#0d0d0d",
-        icons: [{ src: iconUrl, sizes: "512x512", type: "image/svg+xml" }]
-      };
-      const manifestBlob = new Blob([JSON.stringify(manifest)], { type: "application/json" });
-      const linkManifest = document.createElement("link");
-      linkManifest.rel = "manifest";
-      linkManifest.href = URL.createObjectURL(manifestBlob);
-      document.head.appendChild(linkManifest);
-    })();
-  </script>
   <style>
     :root {
       --bg: #ffffff;
@@ -120,7 +95,6 @@
       display: flex;
     }
 
-    /* TELA DE LOGIN */
     #auth-screen {
       justify-content: center;
       padding: 24px;
@@ -151,7 +125,6 @@
       min-height: 18px;
     }
 
-    /* TELA INICIAL */
     .scroll-area {
       flex: 1;
       overflow-y: auto;
@@ -205,7 +178,6 @@
       flex: 1;
     }
 
-    /* PAINEL DE CRIAR GRUPO */
     #group-creator {
       display: none;
       padding: 12px 14px;
@@ -227,7 +199,6 @@
       font-size: 14px;
     }
 
-    /* TELA DE CHAT */
     #messages-container {
       flex: 1;
       overflow-y: auto;
@@ -322,7 +293,6 @@
     </div>
   </header>
 
-  <!-- TELA 1: LOGIN / CADASTRO -->
   <div id="auth-screen" class="screen active">
     <div style="font-size:18px; margin-bottom:4px;">acesso ao bunker</div>
     <input type="text" id="input-name" placeholder="seu nome (apenas para novo cadastro)" />
@@ -335,7 +305,6 @@
     <div id="auth-status" class="status-text"></div>
   </div>
 
-  <!-- TELA 2: INÍCIO (MEMBROS E CONVERSAS EM GRUPO) -->
   <div id="home-screen" class="screen">
     <div class="top-bar-actions">
       <button onclick="toggleGroupCreator()">+ nova conversa em grupo</button>
@@ -360,7 +329,6 @@
     </div>
   </div>
 
-  <!-- TELA 3: CONVERSA (PRIVADA OU GRUPO) -->
   <div id="chat-screen" class="screen">
     <div id="messages-container"></div>
     <div class="chat-input-bar">
@@ -376,7 +344,6 @@
     </div>
   </div>
 
-  <!-- FIREBASE SDKs -->
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
@@ -397,6 +364,13 @@
     const auth = firebase.auth();
     const db = firebase.database();
 
+    let swRegistration = null;
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").then((reg) => {
+        swRegistration = reg;
+      }).catch(() => {});
+    }
+
     let currentUser = null;
     let currentUserName = "";
     let allMembers = {};
@@ -411,9 +385,6 @@
     let globalAlertsListener = null;
     let currentRecipients = [];
 
-    // =========================================================================
-    // CONTROLE DE LEITURA E BADGE NO ÍCONE DO APP
-    // =========================================================================
     function getLastReadStorageKey() {
       return currentUser ? "bunker_last_read_" + currentUser.uid : "bunker_last_read";
     }
@@ -437,11 +408,8 @@
 
     function syncAppBadge() {
       const totalUnread = Object.values(unreadCounts).reduce((acc, n) => acc + (n || 0), 0);
-
-      // Atualiza o título da aba/janela
       document.title = totalUnread > 0 ? `(${totalUnread}) bunker-br` : "bunker-br";
 
-      // Atualiza a bolinha/número diretamente no ícone do app instalado (App Badging API)
       if ("setAppBadge" in navigator) {
         if (totalUnread > 0) {
           navigator.setAppBadge(totalUnread).catch(() => {});
@@ -449,11 +417,14 @@
           navigator.clearAppBadge().catch(() => {});
         }
       }
+
+      if (totalUnread === 0 && swRegistration) {
+        swRegistration.getNotifications().then((notifs) => {
+          notifs.forEach((n) => n.close());
+        }).catch(() => {});
+      }
     }
 
-    // =========================================================================
-    // NOTIFICAÇÕES NO CELULAR
-    // =========================================================================
     function updateNotifButton() {
       const btn = document.getElementById("btn-notif");
       if (!("Notification" in window)) {
@@ -477,34 +448,31 @@
       Notification.requestPermission().then(() => {
         updateNotifButton();
         if (Notification.permission === "granted") {
-          new Notification("bunker-br", {
-            body: "notificações e contador no ícone ativados."
-          });
+          triggerPhoneNotification("bunker-br", "notificações ativadas neste aparelho.");
         }
       });
     }
 
     function triggerPhoneNotification(title, bodyText) {
-      if (!("Notification" in window)) return;
-      if (Notification.permission !== "granted") return;
+      if (!("Notification" in window) || Notification.permission !== "granted") return;
 
-      try {
-        const notif = new Notification(title, {
-          body: bodyText,
-          tag: "bunker-msg"
-        });
-        notif.onclick = function() {
-          window.focus();
-          notif.close();
-        };
-      } catch (e) {}
+      const options = {
+        body: bodyText,
+        tag: "bunker-msg",
+        renotify: true
+      };
+
+      if (swRegistration && swRegistration.showNotification) {
+        swRegistration.showNotification(title, options).catch(() => {});
+      } else {
+        try {
+          new Notification(title, options);
+        } catch (e) {}
+      }
     }
 
     updateNotifButton();
 
-    // =========================================================================
-    // TEMA CLARO / ESCURO
-    // =========================================================================
     function applySavedTheme() {
       const saved = localStorage.getItem("bunker_theme") || "light";
       document.documentElement.setAttribute("data-theme", saved === "dark" ? "dark" : "light");
@@ -520,9 +488,6 @@
 
     applySavedTheme();
 
-    // =========================================================================
-    // AUTENTICAÇÃO
-    // =========================================================================
     function setAuthStatus(msg) {
       document.getElementById("auth-status").textContent = msg;
     }
@@ -599,9 +564,6 @@
       }
     });
 
-    // =========================================================================
-    // ESCUTA DE NOVAS MENSAGENS, BADGE NO ÍCONE E NOTIFICAÇÃO
-    // =========================================================================
     function listenIncomingAlerts() {
       if (globalAlertsListener) globalAlertsListener.off();
 
@@ -622,10 +584,8 @@
           renderMembersList();
           renderGroupsList();
 
-          if (alertData.timestamp >= appStartTime - 2000) {
-            const preview = alertData.isImage ? "enviou uma foto" : alertData.text;
-            triggerPhoneNotification("bunker-br • " + alertData.senderName, preview);
-          }
+          const preview = alertData.isImage ? "enviou uma foto" : alertData.text;
+          triggerPhoneNotification("bunker-br • " + alertData.senderName, preview);
         } else {
           saveLastRead(chatId, alertData.timestamp);
         }
@@ -641,9 +601,6 @@
       }
     });
 
-    // =========================================================================
-    // NAVEGAÇÃO ENTRE TELAS
-    // =========================================================================
     function showScreen(id) {
       document.querySelectorAll(".screen").forEach((s) => s.classList.remove("active"));
       document.getElementById(id).classList.add("active");
@@ -663,9 +620,6 @@
       showScreen("home-screen");
     }
 
-    // =========================================================================
-    // LISTAGEM DE MEMBROS E GRUPOS
-    // =========================================================================
     function listenMembers() {
       db.ref("members").on("value", (snap) => {
         allMembers = snap.val() || {};
@@ -776,9 +730,6 @@
       }
     }
 
-    // =========================================================================
-    // SALAS DE CONVERSA E POSICIONAMENTO NA PRIMEIRA NÃO LIDA
-    // =========================================================================
     function openDirectChat(otherUid, otherName) {
       const pairId = [currentUser.uid, otherUid].sort().join("_");
       startChatRoom("dm_" + pairId, otherName, [otherUid]);
@@ -797,7 +748,6 @@
       activeChatId = chatId;
       currentRecipients = recipients;
 
-      // Guarda até onde o usuário já tinha lido antes de zerar o contador
       firstUnreadTs = lastReadMap[chatId] || 0;
       unreadDividerInserted = false;
 
@@ -813,7 +763,6 @@
 
       messagesRef = db.ref("messages/" + chatId);
 
-      // Carrega o histórico inicial para posicionar exatamente na primeira não lida
       messagesRef.limitToLast(100).once("value", (snap) => {
         const initialMsgs = [];
         snap.forEach((child) => {
@@ -846,7 +795,6 @@
           }
         });
 
-        // Se houver mensagem não lida, rola direto até a primeira delas; senão vai para o final
         if (firstUnreadElement) {
           firstUnreadElement.scrollIntoView({ behavior: "auto", block: "start" });
         } else {
@@ -857,9 +805,6 @@
           saveLastRead(chatId, maxTimestamp);
         }
 
-        // Escuta novas mensagens que chegarem enquanto a conversa estiver aberta
-        const lastKey = initialMsgs.length > 0 ? initialMsgs[initialMsgs.length - 1].key : null;
-        let liveQuery = messagesRef.limitToLast(1);
         messagesRef.on("child_added", (childSnap) => {
           if (document.getElementById("msg_" + childSnap.key)) return;
           const msg = childSnap.val();
@@ -928,9 +873,6 @@
       input.focus();
     }
 
-    // =========================================================================
-    // CAPTURA E COMPRESSÃO DE FOTO VIA CÂMERA
-    // =========================================================================
     function handlePhotoCapture(event) {
       const file = event.target.files[0];
       if (!file || !activeChatId) return;
