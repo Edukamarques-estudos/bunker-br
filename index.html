@@ -237,6 +237,17 @@
       gap: 10px;
     }
 
+    .unread-divider {
+      align-self: stretch;
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+      border-top: 1px dashed var(--border);
+      border-bottom: 1px dashed var(--border);
+      padding: 4px 0;
+      margin: 4px 0;
+    }
+
     .msg-box {
       max-width: 82%;
       padding: 8px 12px;
@@ -393,8 +404,52 @@
     let activeChatId = null;
     let messagesRef = null;
     let unreadCounts = {};
+    let lastReadMap = {};
+    let firstUnreadTs = null;
+    let unreadDividerInserted = false;
     let appStartTime = Date.now();
     let globalAlertsListener = null;
+    let currentRecipients = [];
+
+    // =========================================================================
+    // CONTROLE DE LEITURA E BADGE NO ÍCONE DO APP
+    // =========================================================================
+    function getLastReadStorageKey() {
+      return currentUser ? "bunker_last_read_" + currentUser.uid : "bunker_last_read";
+    }
+
+    function loadLastReadMap() {
+      try {
+        lastReadMap = JSON.parse(localStorage.getItem(getLastReadStorageKey()) || "{}");
+      } catch (e) {
+        lastReadMap = {};
+      }
+    }
+
+    function saveLastRead(chatId, timestamp) {
+      if (!chatId || !timestamp) return;
+      const prev = lastReadMap[chatId] || 0;
+      if (timestamp > prev) {
+        lastReadMap[chatId] = timestamp;
+        localStorage.setItem(getLastReadStorageKey(), JSON.stringify(lastReadMap));
+      }
+    }
+
+    function syncAppBadge() {
+      const totalUnread = Object.values(unreadCounts).reduce((acc, n) => acc + (n || 0), 0);
+
+      // Atualiza o título da aba/janela
+      document.title = totalUnread > 0 ? `(${totalUnread}) bunker-br` : "bunker-br";
+
+      // Atualiza a bolinha/número diretamente no ícone do app instalado (App Badging API)
+      if ("setAppBadge" in navigator) {
+        if (totalUnread > 0) {
+          navigator.setAppBadge(totalUnread).catch(() => {});
+        } else if ("clearAppBadge" in navigator) {
+          navigator.clearAppBadge().catch(() => {});
+        }
+      }
+    }
 
     // =========================================================================
     // NOTIFICAÇÕES NO CELULAR
@@ -423,7 +478,7 @@
         updateNotifButton();
         if (Notification.permission === "granted") {
           new Notification("bunker-br", {
-            body: "notificações ativadas neste aparelho."
+            body: "notificações e contador no ícone ativados."
           });
         }
       });
@@ -442,9 +497,7 @@
           window.focus();
           notif.close();
         };
-      } catch (e) {
-        console.log("notificação não exibida:", e);
-      }
+      } catch (e) {}
     }
 
     updateNotifButton();
@@ -507,6 +560,8 @@
     function logoutUser() {
       if (messagesRef) messagesRef.off();
       if (globalAlertsListener) globalAlertsListener.off();
+      unreadCounts = {};
+      syncAppBadge();
       auth.signOut();
     }
 
@@ -514,6 +569,8 @@
       if (user) {
         currentUser = user;
         appStartTime = Date.now();
+        loadLastReadMap();
+
         db.ref("members/" + user.uid).once("value").then((snap) => {
           const data = snap.val();
           if (data && data.name) {
@@ -543,7 +600,7 @@
     });
 
     // =========================================================================
-    // ESCUTA DE NOVAS MENSAGENS PARA NOTIFICAÇÃO
+    // ESCUTA DE NOVAS MENSAGENS, BADGE NO ÍCONE E NOTIFICAÇÃO
     // =========================================================================
     function listenIncomingAlerts() {
       if (globalAlertsListener) globalAlertsListener.off();
@@ -551,7 +608,7 @@
       globalAlertsListener = db.ref("alerts/" + currentUser.uid);
       globalAlertsListener.on("child_added", (snap) => {
         const alertData = snap.val();
-        if (!alertData || alertData.timestamp < appStartTime) {
+        if (!alertData) {
           snap.ref.remove();
           return;
         }
@@ -561,16 +618,28 @@
 
         if (!isCurrentOpenChat) {
           unreadCounts[chatId] = (unreadCounts[chatId] || 0) + 1;
+          syncAppBadge();
           renderMembersList();
           renderGroupsList();
 
-          const preview = alertData.isImage ? "enviou uma foto" : alertData.text;
-          triggerPhoneNotification("bunker-br • " + alertData.senderName, preview);
+          if (alertData.timestamp >= appStartTime - 2000) {
+            const preview = alertData.isImage ? "enviou uma foto" : alertData.text;
+            triggerPhoneNotification("bunker-br • " + alertData.senderName, preview);
+          }
+        } else {
+          saveLastRead(chatId, alertData.timestamp);
         }
 
         snap.ref.remove();
       });
     }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && activeChatId) {
+        unreadCounts[activeChatId] = 0;
+        syncAppBadge();
+      }
+    });
 
     // =========================================================================
     // NAVEGAÇÃO ENTRE TELAS
@@ -590,6 +659,7 @@
       document.getElementById("header-title").textContent = "bunker-br";
       renderMembersList();
       renderGroupsList();
+      syncAppBadge();
       showScreen("home-screen");
     }
 
@@ -707,7 +777,7 @@
     }
 
     // =========================================================================
-    // SALAS DE CONVERSA E ENVIO DE ALERTAS
+    // SALAS DE CONVERSA E POSICIONAMENTO NA PRIMEIRA NÃO LIDA
     // =========================================================================
     function openDirectChat(otherUid, otherName) {
       const pairId = [currentUser.uid, otherUid].sort().join("_");
@@ -722,13 +792,17 @@
       startChatRoom("grp_" + groupId, groupTitle, recipients);
     }
 
-    let currentRecipients = [];
-
     function startChatRoom(chatId, title, recipients) {
       if (messagesRef) messagesRef.off();
       activeChatId = chatId;
       currentRecipients = recipients;
+
+      // Guarda até onde o usuário já tinha lido antes de zerar o contador
+      firstUnreadTs = lastReadMap[chatId] || 0;
+      unreadDividerInserted = false;
+
       unreadCounts[chatId] = 0;
+      syncAppBadge();
 
       document.getElementById("header-title").textContent = title;
       document.getElementById("btn-back").style.display = "inline-block";
@@ -738,30 +812,70 @@
       container.innerHTML = "";
 
       messagesRef = db.ref("messages/" + chatId);
-      messagesRef.limitToLast(100).on("child_added", (snap) => {
-        const msg = snap.val();
-        renderMessage(msg);
-      });
-    }
 
-    function notifyRecipients(textPreview, isImage) {
-      const now = Date.now();
-      currentRecipients.forEach((uid) => {
-        db.ref("alerts/" + uid).push({
-          chatId: activeChatId,
-          senderName: currentUserName,
-          text: textPreview || "",
-          isImage: !!isImage,
-          timestamp: now
+      // Carrega o histórico inicial para posicionar exatamente na primeira não lida
+      messagesRef.limitToLast(100).once("value", (snap) => {
+        const initialMsgs = [];
+        snap.forEach((child) => {
+          initialMsgs.push({ key: child.key, val: child.val() });
+        });
+
+        let firstUnreadElement = null;
+        let maxTimestamp = firstUnreadTs;
+
+        initialMsgs.forEach((item) => {
+          const msg = item.val;
+          const isUnread = firstUnreadTs > 0 && msg.senderId !== currentUser.uid && msg.timestamp > firstUnreadTs;
+
+          if (isUnread && !unreadDividerInserted) {
+            const divider = document.createElement("div");
+            divider.className = "unread-divider";
+            divider.textContent = "mensagens não lidas";
+            container.appendChild(divider);
+            unreadDividerInserted = true;
+          }
+
+          const el = createMessageElement(msg, item.key);
+          container.appendChild(el);
+
+          if (isUnread && !firstUnreadElement) {
+            firstUnreadElement = el;
+          }
+          if (msg.timestamp > maxTimestamp) {
+            maxTimestamp = msg.timestamp;
+          }
+        });
+
+        // Se houver mensagem não lida, rola direto até a primeira delas; senão vai para o final
+        if (firstUnreadElement) {
+          firstUnreadElement.scrollIntoView({ behavior: "auto", block: "start" });
+        } else {
+          container.scrollTop = container.scrollHeight;
+        }
+
+        if (maxTimestamp > 0) {
+          saveLastRead(chatId, maxTimestamp);
+        }
+
+        // Escuta novas mensagens que chegarem enquanto a conversa estiver aberta
+        const lastKey = initialMsgs.length > 0 ? initialMsgs[initialMsgs.length - 1].key : null;
+        let liveQuery = messagesRef.limitToLast(1);
+        messagesRef.on("child_added", (childSnap) => {
+          if (document.getElementById("msg_" + childSnap.key)) return;
+          const msg = childSnap.val();
+          const el = createMessageElement(msg, childSnap.key);
+          container.appendChild(el);
+          container.scrollTop = container.scrollHeight;
+          saveLastRead(chatId, msg.timestamp);
         });
       });
     }
 
-    function renderMessage(msg) {
-      const container = document.getElementById("messages-container");
+    function createMessageElement(msg, key) {
       const isMe = msg.senderId === currentUser.uid;
 
       const box = document.createElement("div");
+      box.id = "msg_" + key;
       box.className = "msg-box " + (isMe ? "msg-me" : "msg-other");
 
       const timeStr = new Date(msg.timestamp).toLocaleTimeString("pt-BR", {
@@ -778,8 +892,20 @@
       }
 
       box.innerHTML = contentHtml;
-      container.appendChild(box);
-      container.scrollTop = container.scrollHeight;
+      return box;
+    }
+
+    function notifyRecipients(textPreview, isImage) {
+      const now = Date.now();
+      currentRecipients.forEach((uid) => {
+        db.ref("alerts/" + uid).push({
+          chatId: activeChatId,
+          senderName: currentUserName,
+          text: textPreview || "",
+          isImage: !!isImage,
+          timestamp: now
+        });
+      });
     }
 
     function sendTextMessage() {
@@ -787,13 +913,15 @@
       const text = input.value.trim();
       if (!text || !activeChatId) return;
 
+      const now = Date.now();
       db.ref("messages/" + activeChatId).push({
         senderId: currentUser.uid,
         senderName: currentUserName,
         text: text,
-        timestamp: Date.now()
+        timestamp: now
       });
 
+      saveLastRead(activeChatId, now);
       notifyRecipients(text, false);
 
       input.value = "";
@@ -830,14 +958,16 @@
           ctx.drawImage(img, 0, 0, width, height);
 
           const compressedBase64 = canvas.toDataURL("image/jpeg", 0.65);
+          const now = Date.now();
 
           db.ref("messages/" + activeChatId).push({
             senderId: currentUser.uid,
             senderName: currentUserName,
             image: compressedBase64,
-            timestamp: Date.now()
+            timestamp: now
           });
 
+          saveLastRead(activeChatId, now);
           notifyRecipients("", true);
         };
         img.src = e.target.result;
