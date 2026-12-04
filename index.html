@@ -19,6 +19,7 @@
       --card: #f7f7f7;
       --msg-me: #e9e9e9;
       --msg-other: #f4f4f4;
+      --danger: #d93025;
     }
 
     [data-theme="dark"] {
@@ -29,6 +30,7 @@
       --card: #161616;
       --msg-me: #222222;
       --msg-other: #171717;
+      --danger: #ff5252;
     }
 
     * {
@@ -68,6 +70,11 @@
       opacity: 0.7;
     }
 
+    .btn-alert-off {
+      border-color: var(--danger) !important;
+      color: var(--danger) !important;
+    }
+
     header {
       display: flex;
       align-items: center;
@@ -82,6 +89,13 @@
       display: flex;
       align-items: center;
       gap: 6px;
+      min-width: 0;
+    }
+
+    #header-title {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .screen {
@@ -287,13 +301,14 @@
       <span id="header-title">bunker-br</span>
     </div>
     <div class="header-right">
+      <button id="btn-clear-chat" style="display:none;" onclick="clearCurrentChat()">apagar</button>
       <button id="btn-notif" onclick="requestNotifPermission()">avisos: off</button>
       <button id="btn-theme" onclick="toggleTheme()">claro</button>
       <button id="btn-logout" style="display:none;" onclick="logoutUser()">sair</button>
     </div>
   </header>
 
-  <div id="auth-screen" class="screen active">
+  <div id="auth-screen" class="screen">
     <div style="font-size:18px; margin-bottom:4px;">acesso ao bunker</div>
     <input type="text" id="input-name" placeholder="seu nome (apenas para novo cadastro)" />
     <input type="email" id="input-email" placeholder="seu e-mail" />
@@ -367,6 +382,10 @@
     firebase.initializeApp(firebaseConfig);
     const auth = firebase.auth();
     const db = firebase.database();
+
+    // Garante persistência local para abrir direto nas conversas nos próximos acessos
+    auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
+
     let messaging = null;
     try {
       messaging = firebase.messaging();
@@ -395,6 +414,14 @@
     let globalAlertsListener = null;
     let currentRecipients = [];
 
+    // Se já houve login anterior neste aparelho, abre direto na tela de conversas enquanto sincroniza
+    if (localStorage.getItem("bunker_logged_in") === "1") {
+      document.getElementById("btn-logout").style.display = "inline-block";
+      document.getElementById("home-screen").classList.add("active");
+    } else {
+      document.getElementById("auth-screen").classList.add("active");
+    }
+
     // =========================================================================
     // REGISTRO DE TOKEN PUSH (PARA NOTIFICAR COM O APP FECHADO)
     // =========================================================================
@@ -409,9 +436,7 @@
         if (token) {
           db.ref("fcmTokens/" + currentUser.uid + "/" + token).set(Date.now());
         }
-      }).catch((err) => {
-        console.log("erro ao registrar token push:", err);
-      });
+      }).catch(() => {});
     }
 
     if (messaging) {
@@ -475,10 +500,13 @@
       }
       if (Notification.permission === "granted") {
         btn.textContent = "avisos: on";
+        btn.classList.remove("btn-alert-off");
       } else if (Notification.permission === "denied") {
         btn.textContent = "avisos: bloq";
+        btn.classList.add("btn-alert-off");
       } else {
         btn.textContent = "avisos: off";
+        btn.classList.add("btn-alert-off");
       }
     }
 
@@ -569,6 +597,7 @@
     function logoutUser() {
       if (messagesRef) messagesRef.off();
       if (globalAlertsListener) globalAlertsListener.off();
+      localStorage.removeItem("bunker_logged_in");
       unreadCounts = {};
       syncAppBadge();
       auth.signOut();
@@ -577,6 +606,7 @@
     auth.onAuthStateChanged((user) => {
       if (user) {
         currentUser = user;
+        localStorage.setItem("bunker_logged_in", "1");
         loadLastReadMap();
 
         db.ref("members/" + user.uid).once("value").then((snap) => {
@@ -593,15 +623,19 @@
           }
           document.getElementById("btn-logout").style.display = "inline-block";
           registerDevicePushToken();
-          goHome();
+          if (!activeChatId) {
+            goHome();
+          }
           listenMembers();
           listenGroups();
           listenIncomingAlerts();
         });
       } else {
         currentUser = null;
+        localStorage.removeItem("bunker_logged_in");
         document.getElementById("btn-logout").style.display = "none";
         document.getElementById("btn-back").style.display = "none";
+        document.getElementById("btn-clear-chat").style.display = "none";
         document.getElementById("header-title").textContent = "bunker-br";
         showScreen("auth-screen");
         setAuthStatus("");
@@ -657,6 +691,7 @@
       }
       activeChatId = null;
       document.getElementById("btn-back").style.display = "none";
+      document.getElementById("btn-clear-chat").style.display = "none";
       document.getElementById("header-title").textContent = "bunker-br";
       renderMembersList();
       renderGroupsList();
@@ -672,6 +707,7 @@
     }
 
     function renderMembersList() {
+      if (!currentUser) return;
       const listEl = document.getElementById("members-list");
       const checkEl = document.getElementById("group-members-list");
       listEl.innerHTML = "";
@@ -745,6 +781,7 @@
     }
 
     function renderGroupsList() {
+      if (!currentUser) return;
       const listEl = document.getElementById("groups-list");
       listEl.innerHTML = "";
 
@@ -800,12 +837,19 @@
 
       document.getElementById("header-title").textContent = title;
       document.getElementById("btn-back").style.display = "inline-block";
+      document.getElementById("btn-clear-chat").style.display = "inline-block";
       showScreen("chat-screen");
 
       const container = document.getElementById("messages-container");
       container.innerHTML = "";
 
       messagesRef = db.ref("messages/" + chatId);
+
+      // Escuta se a conversa for limpa em tempo real
+      messagesRef.on("child_removed", (oldSnap) => {
+        const el = document.getElementById("msg_" + oldSnap.key);
+        if (el) el.remove();
+      });
 
       messagesRef.limitToLast(100).once("value", (snap) => {
         const initialMsgs = [];
@@ -857,6 +901,17 @@
           container.scrollTop = container.scrollHeight;
           saveLastRead(chatId, msg.timestamp);
         });
+      });
+    }
+
+    function clearCurrentChat() {
+      if (!activeChatId) return;
+      if (!confirm("apagar todas as mensagens desta conversa?")) return;
+
+      db.ref("messages/" + activeChatId).remove().then(() => {
+        const container = document.getElementById("messages-container");
+        container.innerHTML = "";
+        saveLastRead(activeChatId, Date.now());
       });
     }
 
