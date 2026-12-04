@@ -347,6 +347,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging-compat.js"></script>
 
   <script>
     const firebaseConfig = {
@@ -360,14 +361,24 @@
       measurementId: "G-V43EQ7CXTJ"
     };
 
+    const VAPID_KEY = "BJRmy6zV68yl97JOdX1F-UjXy4fybN26EYm91rFzG480ikzQQehmjEtQgelXJj4GqAarv6hc1ggRpVM4aA6CuXo";
+    const PUSH_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbznHwSuCpepv8dABHxchE0D2D4smPuzpi0qfemJ4hmJq8At_3QXdBoOynDrB1gNAMaA9A/exec";
+
     firebase.initializeApp(firebaseConfig);
     const auth = firebase.auth();
     const db = firebase.database();
+    let messaging = null;
+    try {
+      messaging = firebase.messaging();
+    } catch (e) {}
 
     let swRegistration = null;
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("./sw.js").then((reg) => {
         swRegistration = reg;
+        if (currentUser && "Notification" in window && Notification.permission === "granted") {
+          registerDevicePushToken();
+        }
       }).catch(() => {});
     }
 
@@ -381,10 +392,41 @@
     let lastReadMap = {};
     let firstUnreadTs = null;
     let unreadDividerInserted = false;
-    let appStartTime = Date.now();
     let globalAlertsListener = null;
     let currentRecipients = [];
 
+    // =========================================================================
+    // REGISTRO DE TOKEN PUSH (PARA NOTIFICAR COM O APP FECHADO)
+    // =========================================================================
+    function registerDevicePushToken() {
+      if (!messaging || !currentUser || !swRegistration) return;
+      if (!("Notification" in window) || Notification.permission !== "granted") return;
+
+      messaging.getToken({
+        vapidKey: VAPID_KEY,
+        serviceWorkerRegistration: swRegistration
+      }).then((token) => {
+        if (token) {
+          db.ref("fcmTokens/" + currentUser.uid + "/" + token).set(Date.now());
+        }
+      }).catch((err) => {
+        console.log("erro ao registrar token push:", err);
+      });
+    }
+
+    if (messaging) {
+      messaging.onMessage((payload) => {
+        const title = (payload.data && payload.data.title) || "bunker-br";
+        const body = (payload.data && payload.data.body) || "nova mensagem no bunker";
+        if (document.visibilityState !== "visible") {
+          triggerPhoneNotification(title, body);
+        }
+      });
+    }
+
+    // =========================================================================
+    // CONTROLE DE LEITURA E BADGE NO ÍCONE DO APP
+    // =========================================================================
     function getLastReadStorageKey() {
       return currentUser ? "bunker_last_read_" + currentUser.uid : "bunker_last_read";
     }
@@ -448,7 +490,8 @@
       Notification.requestPermission().then(() => {
         updateNotifButton();
         if (Notification.permission === "granted") {
-          triggerPhoneNotification("bunker-br", "notificações ativadas neste aparelho.");
+          registerDevicePushToken();
+          triggerPhoneNotification("bunker-br", "notificações em segundo plano ativadas.");
         }
       });
     }
@@ -459,7 +502,8 @@
       const options = {
         body: bodyText,
         tag: "bunker-msg",
-        renotify: true
+        renotify: true,
+        vibrate: [200, 100, 200]
       };
 
       if (swRegistration && swRegistration.showNotification) {
@@ -533,7 +577,6 @@
     auth.onAuthStateChanged((user) => {
       if (user) {
         currentUser = user;
-        appStartTime = Date.now();
         loadLastReadMap();
 
         db.ref("members/" + user.uid).once("value").then((snap) => {
@@ -549,6 +592,7 @@
             });
           }
           document.getElementById("btn-logout").style.display = "inline-block";
+          registerDevicePushToken();
           goHome();
           listenMembers();
           listenGroups();
@@ -840,9 +884,12 @@
       return box;
     }
 
-    function notifyRecipients(textPreview, isImage) {
+    async function notifyRecipients(textPreview, isImage) {
       const now = Date.now();
-      currentRecipients.forEach((uid) => {
+      const preview = isImage ? "enviou uma foto" : (textPreview || "nova mensagem");
+      const allTargetTokens = [];
+
+      for (const uid of currentRecipients) {
         db.ref("alerts/" + uid).push({
           chatId: activeChatId,
           senderName: currentUserName,
@@ -850,7 +897,28 @@
           isImage: !!isImage,
           timestamp: now
         });
-      });
+
+        try {
+          const snap = await db.ref("fcmTokens/" + uid).once("value");
+          const tokensObj = snap.val();
+          if (tokensObj) {
+            Object.keys(tokensObj).forEach((t) => allTargetTokens.push(t));
+          }
+        } catch (e) {}
+      }
+
+      if (allTargetTokens.length > 0 && PUSH_WEBHOOK_URL) {
+        fetch(PUSH_WEBHOOK_URL, {
+          method: "POST",
+          mode: "no-cors",
+          headers: { "Content-Type": "text/plain" },
+          body: JSON.stringify({
+            tokens: allTargetTokens,
+            title: "bunker-br • " + currentUserName,
+            body: preview
+          })
+        }).catch(() => {});
+      }
     }
 
     function sendTextMessage() {
