@@ -10,6 +10,7 @@
   <meta name="theme-color" content="#0d0d0d" />
   <link rel="manifest" href="./manifest.json" />
   <title>bunker-br</title>
+  <script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
   <style>
     :root {
       --bg: #ffffff;
@@ -302,7 +303,7 @@
     </div>
     <div class="header-right">
       <button id="btn-clear-chat" style="display:none;" onclick="clearCurrentChat()">apagar</button>
-      <button id="btn-notif" onclick="requestNotifPermission()">avisos: off</button>
+      <button id="btn-notif" class="btn-alert-off" onclick="requestNotifPermission()">avisos: off</button>
       <button id="btn-theme" onclick="toggleTheme()">claro</button>
       <button id="btn-logout" style="display:none;" onclick="logoutUser()">sair</button>
     </div>
@@ -362,9 +363,12 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging-compat.js"></script>
 
   <script>
+    const ONESIGNAL_APP_ID = "4abf9c42-4787-4902-babc-2783cfff7d59";
+    const ONESIGNAL_SAFARI_ID = "web.onesignal.auto.650c091f-37ea-4fe0-8793-2961481353d2";
+    const ONESIGNAL_REST_KEY = "COLE_SUA_REST_API_KEY";
+
     const firebaseConfig = {
       apiKey: "AIzaSyAacUHreBjFEInjjxojOcOW9-VT8Ys17m8",
       authDomain: "bunker-1155e.firebaseapp.com",
@@ -376,30 +380,11 @@
       measurementId: "G-V43EQ7CXTJ"
     };
 
-    const VAPID_KEY = "BJRmy6zV68yl97JOdX1F-UjXy4fybN26EYm91rFzG480ikzQQehmjEtQgelXJj4GqAarv6hc1ggRpVM4aA6CuXo";
-    const PUSH_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbznHwSuCpepv8dABHxchE0D2D4smPuzpi0qfemJ4hmJq8At_3QXdBoOynDrB1gNAMaA9A/exec";
-
     firebase.initializeApp(firebaseConfig);
     const auth = firebase.auth();
     const db = firebase.database();
 
-    // Garante persistência local para abrir direto nas conversas nos próximos acessos
     auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
-
-    let messaging = null;
-    try {
-      messaging = firebase.messaging();
-    } catch (e) {}
-
-    let swRegistration = null;
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("./sw.js").then((reg) => {
-        swRegistration = reg;
-        if (currentUser && "Notification" in window && Notification.permission === "granted") {
-          registerDevicePushToken();
-        }
-      }).catch(() => {});
-    }
 
     let currentUser = null;
     let currentUserName = "";
@@ -414,7 +399,6 @@
     let globalAlertsListener = null;
     let currentRecipients = [];
 
-    // Se já houve login anterior neste aparelho, abre direto na tela de conversas enquanto sincroniza
     if (localStorage.getItem("bunker_logged_in") === "1") {
       document.getElementById("btn-logout").style.display = "inline-block";
       document.getElementById("home-screen").classList.add("active");
@@ -423,31 +407,60 @@
     }
 
     // =========================================================================
-    // REGISTRO DE TOKEN PUSH (PARA NOTIFICAR COM O APP FECHADO)
+    // INICIALIZAÇÃO DO ONESIGNAL (NOTIFICAÇÃO IGUAL AO WHATSAPP)
     // =========================================================================
-    function registerDevicePushToken() {
-      if (!messaging || !currentUser || !swRegistration) return;
-      if (!("Notification" in window) || Notification.permission !== "granted") return;
-
-      messaging.getToken({
-        vapidKey: VAPID_KEY,
-        serviceWorkerRegistration: swRegistration
-      }).then((token) => {
-        if (token) {
-          db.ref("fcmTokens/" + currentUser.uid + "/" + token).set(Date.now());
-        }
-      }).catch(() => {});
-    }
-
-    if (messaging) {
-      messaging.onMessage((payload) => {
-        const title = (payload.data && payload.data.title) || "bunker-br";
-        const body = (payload.data && payload.data.body) || "nova mensagem no bunker";
-        if (document.visibilityState !== "visible") {
-          triggerPhoneNotification(title, body);
+    window.OneSignalDeferred = window.OneSignalDeferred || [];
+    OneSignalDeferred.push(async function(OneSignal) {
+      await OneSignal.init({
+        appId: ONESIGNAL_APP_ID,
+        safari_web_id: ONESIGNAL_SAFARI_ID,
+        serviceWorkerParam: { scope: "./" },
+        serviceWorkerPath: "./OneSignalSDKWorker.js",
+        notifyButton: {
+          enable: false
         }
       });
+
+      updateNotifButton();
+
+      if (currentUser && OneSignal.Notifications.permission) {
+        await OneSignal.login(currentUser.uid);
+      }
+
+      OneSignal.Notifications.addEventListener("permissionChange", () => {
+        updateNotifButton();
+      });
+    });
+
+    function updateNotifButton() {
+      const btn = document.getElementById("btn-notif");
+      if (!("Notification" in window)) {
+        btn.style.display = "none";
+        return;
+      }
+      if (Notification.permission === "granted") {
+        btn.textContent = "avisos: on";
+        btn.classList.remove("btn-alert-off");
+      } else if (Notification.permission === "denied") {
+        btn.textContent = "avisos: bloq";
+        btn.classList.add("btn-alert-off");
+      } else {
+        btn.textContent = "avisos: off";
+        btn.classList.add("btn-alert-off");
+      }
     }
+
+    function requestNotifPermission() {
+      window.OneSignalDeferred.push(async function(OneSignal) {
+        await OneSignal.Notifications.requestPermission();
+        if (currentUser && OneSignal.Notifications.permission) {
+          await OneSignal.login(currentUser.uid);
+        }
+        updateNotifButton();
+      });
+    }
+
+    updateNotifButton();
 
     // =========================================================================
     // CONTROLE DE LEITURA E BADGE NO ÍCONE DO APP
@@ -484,66 +497,7 @@
           navigator.clearAppBadge().catch(() => {});
         }
       }
-
-      if (totalUnread === 0 && swRegistration) {
-        swRegistration.getNotifications().then((notifs) => {
-          notifs.forEach((n) => n.close());
-        }).catch(() => {});
-      }
     }
-
-    function updateNotifButton() {
-      const btn = document.getElementById("btn-notif");
-      if (!("Notification" in window)) {
-        btn.style.display = "none";
-        return;
-      }
-      if (Notification.permission === "granted") {
-        btn.textContent = "avisos: on";
-        btn.classList.remove("btn-alert-off");
-      } else if (Notification.permission === "denied") {
-        btn.textContent = "avisos: bloq";
-        btn.classList.add("btn-alert-off");
-      } else {
-        btn.textContent = "avisos: off";
-        btn.classList.add("btn-alert-off");
-      }
-    }
-
-    function requestNotifPermission() {
-      if (!("Notification" in window)) {
-        alert("este navegador não suporta notificações.");
-        return;
-      }
-      Notification.requestPermission().then(() => {
-        updateNotifButton();
-        if (Notification.permission === "granted") {
-          registerDevicePushToken();
-          triggerPhoneNotification("bunker-br", "notificações em segundo plano ativadas.");
-        }
-      });
-    }
-
-    function triggerPhoneNotification(title, bodyText) {
-      if (!("Notification" in window) || Notification.permission !== "granted") return;
-
-      const options = {
-        body: bodyText,
-        tag: "bunker-msg",
-        renotify: true,
-        vibrate: [200, 100, 200]
-      };
-
-      if (swRegistration && swRegistration.showNotification) {
-        swRegistration.showNotification(title, options).catch(() => {});
-      } else {
-        try {
-          new Notification(title, options);
-        } catch (e) {}
-      }
-    }
-
-    updateNotifButton();
 
     function applySavedTheme() {
       const saved = localStorage.getItem("bunker_theme") || "light";
@@ -600,6 +554,9 @@
       localStorage.removeItem("bunker_logged_in");
       unreadCounts = {};
       syncAppBadge();
+      window.OneSignalDeferred.push(async function(OneSignal) {
+        await OneSignal.logout();
+      });
       auth.signOut();
     }
 
@@ -608,6 +565,12 @@
         currentUser = user;
         localStorage.setItem("bunker_logged_in", "1");
         loadLastReadMap();
+
+        window.OneSignalDeferred.push(async function(OneSignal) {
+          if (OneSignal.Notifications.permission) {
+            await OneSignal.login(user.uid);
+          }
+        });
 
         db.ref("members/" + user.uid).once("value").then((snap) => {
           const data = snap.val();
@@ -622,7 +585,6 @@
             });
           }
           document.getElementById("btn-logout").style.display = "inline-block";
-          registerDevicePushToken();
           if (!activeChatId) {
             goHome();
           }
@@ -661,9 +623,6 @@
           syncAppBadge();
           renderMembersList();
           renderGroupsList();
-
-          const preview = alertData.isImage ? "enviou uma foto" : alertData.text;
-          triggerPhoneNotification("bunker-br • " + alertData.senderName, preview);
         } else {
           saveLastRead(chatId, alertData.timestamp);
         }
@@ -845,7 +804,6 @@
 
       messagesRef = db.ref("messages/" + chatId);
 
-      // Escuta se a conversa for limpa em tempo real
       messagesRef.on("child_removed", (oldSnap) => {
         const el = document.getElementById("msg_" + oldSnap.key);
         if (el) el.remove();
@@ -939,12 +897,11 @@
       return box;
     }
 
-    async function notifyRecipients(textPreview, isImage) {
+    function notifyRecipients(textPreview, isImage) {
       const now = Date.now();
       const preview = isImage ? "enviou uma foto" : (textPreview || "nova mensagem");
-      const allTargetTokens = [];
 
-      for (const uid of currentRecipients) {
+      currentRecipients.forEach((uid) => {
         db.ref("alerts/" + uid).push({
           chatId: activeChatId,
           senderName: currentUserName,
@@ -952,25 +909,25 @@
           isImage: !!isImage,
           timestamp: now
         });
+      });
 
-        try {
-          const snap = await db.ref("fcmTokens/" + uid).once("value");
-          const tokensObj = snap.val();
-          if (tokensObj) {
-            Object.keys(tokensObj).forEach((t) => allTargetTokens.push(t));
-          }
-        } catch (e) {}
-      }
-
-      if (allTargetTokens.length > 0 && PUSH_WEBHOOK_URL) {
-        fetch(PUSH_WEBHOOK_URL, {
+      if (currentRecipients.length > 0 && ONESIGNAL_REST_KEY !== "COLE_SUA_REST_API_KEY") {
+        fetch("https://api.onesignal.com/notifications", {
           method: "POST",
-          mode: "no-cors",
-          headers: { "Content-Type": "text/plain" },
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": "Key " + ONESIGNAL_REST_KEY
+          },
           body: JSON.stringify({
-            tokens: allTargetTokens,
-            title: "bunker-br • " + currentUserName,
-            body: preview
+            app_id: ONESIGNAL_APP_ID,
+            include_aliases: {
+              external_id: currentRecipients
+            },
+            target_channel: "push",
+            headings: { pt: currentUserName, en: currentUserName },
+            contents: { pt: preview, en: preview },
+            android_group: "bunker-br",
+            priority: 10
           })
         }).catch(() => {});
       }
