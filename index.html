@@ -10,7 +10,6 @@
   <meta name="theme-color" content="#0d0d0d" />
   <link rel="manifest" href="./manifest.json" />
   <title>bunker-br</title>
-  <script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
   <style>
     :root {
       --bg: #ffffff;
@@ -365,10 +364,6 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 
   <script>
-    const ONESIGNAL_APP_ID = "4abf9c42-4787-4902-babc-2783cfff7d59";
-    const ONESIGNAL_SAFARI_ID = "web.onesignal.auto.650c091f-37ea-4fe0-8793-2961481353d2";
-    const ONESIGNAL_REST_KEY = "os_v2_app_jk7zyqshq5eqfov4e6b47735lfdoiy2gieue3h4oa7gfouo2hpwu3m3gnbaca6wtogpq5adoidgfhgctogx6litcyv7fof7wv43cbjq";
-
     const firebaseConfig = {
       apiKey: "AIzaSyAacUHreBjFEInjjxojOcOW9-VT8Ys17m8",
       authDomain: "bunker-1155e.firebaseapp.com",
@@ -398,7 +393,8 @@
     let unreadDividerInserted = false;
     let globalAlertsListener = null;
     let currentRecipients = [];
-    let oneSignalReady = false;
+    let swRegistration = null;
+    let pushStreamAbort = null;
 
     if (localStorage.getItem("bunker_logged_in") === "1") {
       document.getElementById("btn-logout").style.display = "inline-block";
@@ -407,67 +403,93 @@
       document.getElementById("auth-screen").classList.add("active");
     }
 
-    // Calcula o caminho exato da pasta no GitHub Pages (ex: "/bunker-br/")
-    const basePath = window.location.pathname.endsWith("/")
-      ? window.location.pathname
-      : window.location.pathname.substring(0, window.location.pathname.lastIndexOf("/") + 1);
+    // Registra o Service Worker local do repositório
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").then((reg) => {
+        swRegistration = reg;
+      }).catch(() => {});
+    }
 
-    window.OneSignalDeferred = window.OneSignalDeferred || [];
-    OneSignalDeferred.push(async function(OneSignal) {
-      try {
-        await OneSignal.init({
-          appId: ONESIGNAL_APP_ID,
-          safari_web_id: ONESIGNAL_SAFARI_ID,
-          notifyButton: { enable: false }
-        });
-        oneSignalReady = true;
+    // Canal privado único de cada usuário no ntfy.sh
+    function getUserPushTopic(uid) {
+      return "bunker_br_v1_" + uid;
+    }
 
-        if (currentUser && OneSignal.Notifications.permission) {
-          await OneSignal.User.PushSubscription.optIn();
-          await OneSignal.login(currentUser.uid);
-          savePushIdToFirebase(OneSignal);
-        }
-
-        updateNotifButton(OneSignal);
-
-        OneSignal.Notifications.addEventListener("permissionChange", () => {
-          updateNotifButton(OneSignal);
-        });
-
-        OneSignal.User.PushSubscription.addEventListener("change", () => {
-          savePushIdToFirebase(OneSignal);
-          updateNotifButton(OneSignal);
-        });
-      } catch (err) {
-        alert("Erro ao iniciar OneSignal: " + err.message);
+    // Mantém escuta ativa em segundo plano via SSE (Server-Sent Events) do ntfy
+    function connectBackgroundPushStream() {
+      if (!currentUser) return;
+      if (pushStreamAbort) {
+        pushStreamAbort.abort();
       }
-    });
+      pushStreamAbort = new AbortController();
+      const topic = getUserPushTopic(currentUser.uid);
 
-    function savePushIdToFirebase(OneSignal) {
-      if (!currentUser || !OneSignal) return;
-      const subId = OneSignal.User.PushSubscription.id;
-      if (subId) {
-        db.ref("pushSubs/" + currentUser.uid + "/" + subId).set(Date.now());
+      fetch("https://ntfy.sh/" + topic + "/sse", {
+        signal: pushStreamAbort.signal
+      }).then(async (response) => {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop();
+
+          for (const line of lines) {
+            if (line.startsWith("data:")) {
+              try {
+                const evt = JSON.parse(line.slice(5).trim());
+                if (evt.event === "message") {
+                  const isChatOpen = (activeChatId === evt.tags?.[0] && document.visibilityState === "visible");
+                  if (!isChatOpen) {
+                    triggerSystemNotification(evt.title || "bunker-br", evt.message || "nova mensagem");
+                  }
+                }
+              } catch (e) {}
+            }
+          }
+        }
+      }).catch(() => {
+        // Reconecta automaticamente se a rede oscilar
+        setTimeout(() => {
+          if (currentUser) connectBackgroundPushStream();
+        }, 5000);
+      });
+    }
+
+    function triggerSystemNotification(title, bodyText) {
+      if (!("Notification" in window) || Notification.permission !== "granted") return;
+
+      const opts = {
+        body: bodyText,
+        icon: "https://dummyimage.com/192x192/0d0d0d/eeeeee.png&text=BR",
+        badge: "https://dummyimage.com/192x192/0d0d0d/eeeeee.png&text=BR",
+        tag: "bunker-msg",
+        renotify: true,
+        vibrate: [200, 100, 200]
+      };
+
+      if (swRegistration && swRegistration.showNotification) {
+        swRegistration.showNotification(title, opts).catch(() => {});
+      } else {
+        try {
+          new Notification(title, opts);
+        } catch (e) {}
       }
     }
 
-    function updateNotifButton(OneSignalInstance) {
+    function updateNotifButton() {
       const btn = document.getElementById("btn-notif");
       if (!("Notification" in window)) {
         btn.style.display = "none";
         return;
       }
-
-      const subId = OneSignalInstance && OneSignalInstance.User && OneSignalInstance.User.PushSubscription
-        ? OneSignalInstance.User.PushSubscription.id
-        : null;
-
-      if (Notification.permission === "granted" && subId) {
+      if (Notification.permission === "granted") {
         btn.textContent = "avisos: on";
         btn.classList.remove("btn-alert-off");
-      } else if (Notification.permission === "granted" && !subId) {
-        btn.textContent = "avisos: pendente";
-        btn.classList.add("btn-alert-off");
       } else if (Notification.permission === "denied") {
         btn.textContent = "avisos: bloq";
         btn.classList.add("btn-alert-off");
@@ -478,24 +500,20 @@
     }
 
     function requestNotifPermission() {
-      window.OneSignalDeferred.push(async function(OneSignal) {
-        try {
-          await OneSignal.Notifications.requestPermission();
-          await OneSignal.User.PushSubscription.optIn();
-          if (currentUser) {
-            await OneSignal.login(currentUser.uid);
-            savePushIdToFirebase(OneSignal);
-          }
-          updateNotifButton(OneSignal);
-          const subId = OneSignal.User.PushSubscription.id;
-          if (!subId) {
-            alert("Permissão concedida, mas o OneSignal ainda não gerou o ID deste celular. Verifique se o arquivo OneSignalSDKWorker.js está na raiz do repositório no GitHub.");
-          }
-        } catch (err) {
-          alert("Erro ao ativar avisos: " + err.message);
+      if (!("Notification" in window)) {
+        alert("este navegador não suporta notificações.");
+        return;
+      }
+      Notification.requestPermission().then(() => {
+        updateNotifButton();
+        if (Notification.permission === "granted") {
+          connectBackgroundPushStream();
+          triggerSystemNotification("bunker-br", "avisos ativados com sucesso.");
         }
       });
     }
+
+    updateNotifButton();
 
     function getLastReadStorageKey() {
       return currentUser ? "bunker_last_read_" + currentUser.uid : "bunker_last_read";
@@ -528,6 +546,12 @@
         } else if ("clearAppBadge" in navigator) {
           navigator.clearAppBadge().catch(() => {});
         }
+      }
+
+      if (totalUnread === 0 && swRegistration) {
+        swRegistration.getNotifications().then((notifs) => {
+          notifs.forEach((n) => n.close());
+        }).catch(() => {});
       }
     }
 
@@ -583,12 +607,10 @@
     function logoutUser() {
       if (messagesRef) messagesRef.off();
       if (globalAlertsListener) globalAlertsListener.off();
+      if (pushStreamAbort) pushStreamAbort.abort();
       localStorage.removeItem("bunker_logged_in");
       unreadCounts = {};
       syncAppBadge();
-      window.OneSignalDeferred.push(async function(OneSignal) {
-        await OneSignal.logout();
-      });
       auth.signOut();
     }
 
@@ -597,15 +619,6 @@
         currentUser = user;
         localStorage.setItem("bunker_logged_in", "1");
         loadLastReadMap();
-
-        window.OneSignalDeferred.push(async function(OneSignal) {
-          if (OneSignal.Notifications.permission) {
-            await OneSignal.User.PushSubscription.optIn();
-            await OneSignal.login(user.uid);
-            savePushIdToFirebase(OneSignal);
-            updateNotifButton(OneSignal);
-          }
-        });
 
         db.ref("members/" + user.uid).once("value").then((snap) => {
           const data = snap.val();
@@ -626,6 +639,7 @@
           listenMembers();
           listenGroups();
           listenIncomingAlerts();
+          connectBackgroundPushStream();
         });
       } else {
         currentUser = null;
@@ -658,6 +672,9 @@
           syncAppBadge();
           renderMembersList();
           renderGroupsList();
+
+          const preview = alertData.isImage ? "enviou uma foto" : alertData.text;
+          triggerSystemNotification(alertData.senderName, preview);
         } else {
           saveLastRead(chatId, alertData.timestamp);
         }
@@ -932,12 +949,12 @@
       return box;
     }
 
-    async function notifyRecipients(textPreview, isImage) {
+    function notifyRecipients(textPreview, isImage) {
       const now = Date.now();
       const preview = isImage ? "enviou uma foto" : (textPreview || "nova mensagem");
-      const targetSubIds = [];
 
-      for (const uid of currentRecipients) {
+      currentRecipients.forEach((uid) => {
+        // 1. Registra no Firebase para atualizar contador interno e badge
         db.ref("alerts/" + uid).push({
           chatId: activeChatId,
           senderName: currentUserName,
@@ -946,47 +963,19 @@
           timestamp: now
         });
 
-        try {
-          const snap = await db.ref("pushSubs/" + uid).once("value");
-          const subs = snap.val();
-          if (subs) {
-            Object.keys(subs).forEach((id) => targetSubIds.push(id));
-          }
-        } catch (e) {}
-      }
-
-      if (currentRecipients.length > 0 && ONESIGNAL_REST_KEY) {
-        const payload = {
-          app_id: ONESIGNAL_APP_ID,
-          headings: { pt: currentUserName, en: currentUserName },
-          contents: { pt: preview, en: preview },
-          android_group: "bunker-br",
-          priority: 10
-        };
-
-        if (targetSubIds.length > 0) {
-          payload.include_subscription_ids = targetSubIds;
-        } else {
-          payload.include_aliases = { external_id: currentRecipients };
-          payload.target_channel = "push";
-        }
-
-        fetch("https://api.onesignal.com/notifications", {
+        // 2. Dispara push instantâneo pelo canal privado do destinatário
+        const topic = getUserPushTopic(uid);
+        fetch("https://ntfy.sh/" + topic, {
           method: "POST",
           headers: {
-            "Content-Type": "application/json",
-            "Authorization": "Key " + ONESIGNAL_REST_KEY
+            "Title": currentUserName,
+            "Priority": "high",
+            "Tags": activeChatId,
+            "Click": "https://edukamarques-estudos.github.io/bunker-br/"
           },
-          body: JSON.stringify(payload)
-        })
-        .then((res) => res.json())
-        .then((data) => {
-          if (data.errors) {
-            console.warn("OneSignal retorno:", data.errors);
-          }
-        })
-        .catch(() => {});
-      }
+          body: preview
+        }).catch(() => {});
+      });
     }
 
     function sendTextMessage() {
