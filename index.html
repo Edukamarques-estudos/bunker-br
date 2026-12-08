@@ -398,6 +398,7 @@
     let unreadDividerInserted = false;
     let globalAlertsListener = null;
     let currentRecipients = [];
+    let oneSignalReady = false;
 
     if (localStorage.getItem("bunker_logged_in") === "1") {
       document.getElementById("btn-logout").style.display = "inline-block";
@@ -406,41 +407,69 @@
       document.getElementById("auth-screen").classList.add("active");
     }
 
-    // =========================================================================
-    // INICIALIZAÇÃO DO ONESIGNAL (NOTIFICAÇÃO IGUAL AO WHATSAPP)
-    // =========================================================================
+    // Calcula o caminho exato da pasta no GitHub Pages (ex: "/bunker-br/")
+    const basePath = window.location.pathname.endsWith("/")
+      ? window.location.pathname
+      : window.location.pathname.substring(0, window.location.pathname.lastIndexOf("/") + 1);
+
     window.OneSignalDeferred = window.OneSignalDeferred || [];
     OneSignalDeferred.push(async function(OneSignal) {
-      await OneSignal.init({
-        appId: ONESIGNAL_APP_ID,
-        safari_web_id: ONESIGNAL_SAFARI_ID,
-        serviceWorkerParam: { scope: "./" },
-        serviceWorkerPath: "./OneSignalSDKWorker.js",
-        notifyButton: {
-          enable: false
+      try {
+        await OneSignal.init({
+          appId: ONESIGNAL_APP_ID,
+          safari_web_id: ONESIGNAL_SAFARI_ID,
+          serviceWorkerParam: { scope: basePath },
+          serviceWorkerPath: basePath + "OneSignalSDKWorker.js",
+          notifyButton: { enable: false }
+        });
+        oneSignalReady = true;
+
+        if (currentUser && OneSignal.Notifications.permission) {
+          await OneSignal.User.PushSubscription.optIn();
+          await OneSignal.login(currentUser.uid);
+          savePushIdToFirebase(OneSignal);
         }
-      });
 
-      updateNotifButton();
+        updateNotifButton(OneSignal);
 
-      if (currentUser && OneSignal.Notifications.permission) {
-        await OneSignal.login(currentUser.uid);
+        OneSignal.Notifications.addEventListener("permissionChange", () => {
+          updateNotifButton(OneSignal);
+        });
+
+        OneSignal.User.PushSubscription.addEventListener("change", () => {
+          savePushIdToFirebase(OneSignal);
+          updateNotifButton(OneSignal);
+        });
+      } catch (err) {
+        alert("Erro ao iniciar OneSignal: " + err.message);
       }
-
-      OneSignal.Notifications.addEventListener("permissionChange", () => {
-        updateNotifButton();
-      });
     });
 
-    function updateNotifButton() {
+    function savePushIdToFirebase(OneSignal) {
+      if (!currentUser || !OneSignal) return;
+      const subId = OneSignal.User.PushSubscription.id;
+      if (subId) {
+        db.ref("pushSubs/" + currentUser.uid + "/" + subId).set(Date.now());
+      }
+    }
+
+    function updateNotifButton(OneSignalInstance) {
       const btn = document.getElementById("btn-notif");
       if (!("Notification" in window)) {
         btn.style.display = "none";
         return;
       }
-      if (Notification.permission === "granted") {
+
+      const subId = OneSignalInstance && OneSignalInstance.User && OneSignalInstance.User.PushSubscription
+        ? OneSignalInstance.User.PushSubscription.id
+        : null;
+
+      if (Notification.permission === "granted" && subId) {
         btn.textContent = "avisos: on";
         btn.classList.remove("btn-alert-off");
+      } else if (Notification.permission === "granted" && !subId) {
+        btn.textContent = "avisos: pendente";
+        btn.classList.add("btn-alert-off");
       } else if (Notification.permission === "denied") {
         btn.textContent = "avisos: bloq";
         btn.classList.add("btn-alert-off");
@@ -452,19 +481,24 @@
 
     function requestNotifPermission() {
       window.OneSignalDeferred.push(async function(OneSignal) {
-        await OneSignal.Notifications.requestPermission();
-        if (currentUser && OneSignal.Notifications.permission) {
-          await OneSignal.login(currentUser.uid);
+        try {
+          await OneSignal.Notifications.requestPermission();
+          await OneSignal.User.PushSubscription.optIn();
+          if (currentUser) {
+            await OneSignal.login(currentUser.uid);
+            savePushIdToFirebase(OneSignal);
+          }
+          updateNotifButton(OneSignal);
+          const subId = OneSignal.User.PushSubscription.id;
+          if (!subId) {
+            alert("Permissão concedida, mas o OneSignal ainda não gerou o ID deste celular. Verifique se o arquivo OneSignalSDKWorker.js está na raiz do repositório no GitHub.");
+          }
+        } catch (err) {
+          alert("Erro ao ativar avisos: " + err.message);
         }
-        updateNotifButton();
       });
     }
 
-    updateNotifButton();
-
-    // =========================================================================
-    // CONTROLE DE LEITURA E BADGE NO ÍCONE DO APP
-    // =========================================================================
     function getLastReadStorageKey() {
       return currentUser ? "bunker_last_read_" + currentUser.uid : "bunker_last_read";
     }
@@ -568,7 +602,10 @@
 
         window.OneSignalDeferred.push(async function(OneSignal) {
           if (OneSignal.Notifications.permission) {
+            await OneSignal.User.PushSubscription.optIn();
             await OneSignal.login(user.uid);
+            savePushIdToFirebase(OneSignal);
+            updateNotifButton(OneSignal);
           }
         });
 
@@ -897,11 +934,12 @@
       return box;
     }
 
-    function notifyRecipients(textPreview, isImage) {
+    async function notifyRecipients(textPreview, isImage) {
       const now = Date.now();
       const preview = isImage ? "enviou uma foto" : (textPreview || "nova mensagem");
+      const targetSubIds = [];
 
-      currentRecipients.forEach((uid) => {
+      for (const uid of currentRecipients) {
         db.ref("alerts/" + uid).push({
           chatId: activeChatId,
           senderName: currentUserName,
@@ -909,27 +947,47 @@
           isImage: !!isImage,
           timestamp: now
         });
-      });
+
+        try {
+          const snap = await db.ref("pushSubs/" + uid).once("value");
+          const subs = snap.val();
+          if (subs) {
+            Object.keys(subs).forEach((id) => targetSubIds.push(id));
+          }
+        } catch (e) {}
+      }
 
       if (currentRecipients.length > 0 && ONESIGNAL_REST_KEY) {
+        const payload = {
+          app_id: ONESIGNAL_APP_ID,
+          headings: { pt: currentUserName, en: currentUserName },
+          contents: { pt: preview, en: preview },
+          android_group: "bunker-br",
+          priority: 10
+        };
+
+        if (targetSubIds.length > 0) {
+          payload.include_subscription_ids = targetSubIds;
+        } else {
+          payload.include_aliases = { external_id: currentRecipients };
+          payload.target_channel = "push";
+        }
+
         fetch("https://api.onesignal.com/notifications", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             "Authorization": "Key " + ONESIGNAL_REST_KEY
           },
-          body: JSON.stringify({
-            app_id: ONESIGNAL_APP_ID,
-            include_aliases: {
-              external_id: currentRecipients
-            },
-            target_channel: "push",
-            headings: { pt: currentUserName, en: currentUserName },
-            contents: { pt: preview, en: preview },
-            android_group: "bunker-br",
-            priority: 10
-          })
-        }).catch(() => {});
+          body: JSON.stringify(payload)
+        })
+        .then((res) => res.json())
+        .then((data) => {
+          if (data.errors) {
+            console.warn("OneSignal retorno:", data.errors);
+          }
+        })
+        .catch(() => {});
       }
     }
 
