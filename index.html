@@ -403,19 +403,16 @@
       document.getElementById("auth-screen").classList.add("active");
     }
 
-    // Registra o Service Worker local do repositório
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("./sw.js").then((reg) => {
         swRegistration = reg;
       }).catch(() => {});
     }
 
-    // Canal privado único de cada usuário no ntfy.sh
     function getUserPushTopic(uid) {
       return "bunker_br_v1_" + uid;
     }
 
-    // Mantém escuta ativa em segundo plano via SSE (Server-Sent Events) do ntfy
     function connectBackgroundPushStream() {
       if (!currentUser) return;
       if (pushStreamAbort) {
@@ -453,7 +450,6 @@
           }
         }
       }).catch(() => {
-        // Reconecta automaticamente se a rede oscilar
         setTimeout(() => {
           if (currentUser) connectBackgroundPushStream();
         }, 5000);
@@ -484,7 +480,8 @@
     function updateNotifButton() {
       const btn = document.getElementById("btn-notif");
       if (!("Notification" in window)) {
-        btn.style.display = "none";
+        btn.textContent = "avisos";
+        btn.classList.remove("btn-alert-off");
         return;
       }
       if (Notification.permission === "granted") {
@@ -500,17 +497,28 @@
     }
 
     function requestNotifPermission() {
-      if (!("Notification" in window)) {
-        alert("este navegador não suporta notificações.");
-        return;
+      if (!currentUser) return alert("faça login primeiro.");
+      const topic = getUserPushTopic(currentUser.uid);
+      const ntfyUrl = "https://ntfy.sh/" + topic;
+
+      if ("Notification" in window && Notification.permission !== "granted") {
+        Notification.requestPermission().then(() => {
+          updateNotifButton();
+          if (Notification.permission === "granted") {
+            connectBackgroundPushStream();
+          }
+        });
       }
-      Notification.requestPermission().then(() => {
-        updateNotifButton();
-        if (Notification.permission === "granted") {
-          connectBackgroundPushStream();
-          triggerSystemNotification("bunker-br", "avisos ativados com sucesso.");
-        }
-      });
+
+      const abrirApp = confirm(
+        "Para receber avisos com o app fechado:\n\n" +
+        "1. Instale o app gratuito 'ntfy' na Play Store.\n" +
+        "2. Toque em OK para assinar seu canal privado:\n" + topic
+      );
+
+      if (abrirApp) {
+        window.open(ntfyUrl, "_blank");
+      }
     }
 
     updateNotifButton();
@@ -954,7 +962,6 @@
       const preview = isImage ? "enviou uma foto" : (textPreview || "nova mensagem");
 
       currentRecipients.forEach((uid) => {
-        // 1. Registra no Firebase para atualizar contador interno e badge
         db.ref("alerts/" + uid).push({
           chatId: activeChatId,
           senderName: currentUserName,
@@ -963,7 +970,6 @@
           timestamp: now
         });
 
-        // 2. Dispara push instantâneo pelo canal privado do destinatário
         const topic = getUserPushTopic(uid);
         fetch("https://ntfy.sh/" + topic, {
           method: "POST",
