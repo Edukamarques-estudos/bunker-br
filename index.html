@@ -418,8 +418,6 @@
         await OneSignal.init({
           appId: ONESIGNAL_APP_ID,
           safari_web_id: ONESIGNAL_SAFARI_ID,
-          serviceWorkerParam: { scope: basePath },
-          serviceWorkerPath: basePath + "OneSignalSDKWorker.js",
           notifyButton: { enable: false }
         });
         oneSignalReady = true;
